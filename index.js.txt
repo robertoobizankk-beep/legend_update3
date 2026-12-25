@@ -2823,6 +2823,10 @@ async function avitoEmployeeItemsSync(sql, profile) {
       preservedManual++;
       continue;
     }
+    if (!previous && itemOwnerMap[itemId] && String(itemOwnerMap[itemId]) !== entry.profile_id) {
+      preservedManual++;
+      continue;
+    }
     if (!itemOwnerMap[itemId]) itemOwnerMap[itemId] = entry.profile_id;
     itemOwnerMapV2[itemId] = {
       profile_id: entry.profile_id, employee_id: entry.employee_id,
