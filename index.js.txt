@@ -3386,8 +3386,17 @@ async function avitoMessengerRequest(auth, path, method = "GET", body = null) {
   let data = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch {}
   if (!response.ok) {
-    const detail = data?.error?.message || data?.message || data?.error_description || "";
-    throw httpError("Avito Messenger вернул HTTP " + response.status + (detail ? ": " + String(detail).slice(0, 220) : ". Проверьте разрешения messenger:read и messenger:write и тариф аккаунта."), response.status === 401 || response.status === 403 ? 403 : 502);
+    // Avito использует несколько форматов ошибки. Сохраняем тело ответа,
+    // чтобы увидеть реальную причину HTTP 400, а не показывать догадку о правах.
+    const detailParts = [];
+    if (typeof data?.error === "string") detailParts.push(data.error);
+    if (data?.error?.message) detailParts.push(data.error.message);
+    if (data?.message) detailParts.push(data.message);
+    if (data?.error_description) detailParts.push(data.error_description);
+    if (data?.error?.fields) detailParts.push(JSON.stringify(data.error.fields));
+    if (Array.isArray(data?.errors)) detailParts.push(JSON.stringify(data.errors));
+    const detail = detailParts.filter(Boolean).join(" | ") || raw || "Avito не вернул описание ошибки.";
+    throw httpError("Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
   }
   return data;
 }
