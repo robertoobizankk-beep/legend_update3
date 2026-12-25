@@ -1108,7 +1108,13 @@ async function runAvitoApiDiagnostics(){
    const state=x.ok===null?'НЕ ПРОВЕРЕН':x.ok?'ДОСТУП ЕСТЬ':'НЕТ ДОСТУПА';
    return state+' · '+x.label+(x.http_status?' · HTTP '+x.http_status:'')+(x.message?nl+'  '+x.message:'');
   });
-  alert('Диагностика Avito · '+(result.account_id?'аккаунт '+result.account_id:'ID аккаунта не получен')+nl+nl+lines.join(nl+nl)+nl+nl+(result.message||''));
+  const shapes=result.diagnostic_shapes||{};
+  const shapeLines=[];
+  for(const [key,value] of Object.entries(shapes)){
+   if(!value)continue;
+   shapeLines.push('СТРУКТУРА · '+key+nl+JSON.stringify(value,null,2));
+  }
+  alert('Диагностика Avito · '+(result.account_id?'аккаунт '+result.account_id:'ID аккаунта не получен')+nl+nl+lines.join(nl+nl)+nl+nl+(shapeLines.length?shapeLines.join(nl+nl)+nl+nl:'')+(result.message||''));
  }catch(e){alert(e.message||'Не удалось проверить доступы Avito.');}
  finally{if(btn){btn.disabled=false;btn.textContent=original||'Проверить остальные API';}}
 }
