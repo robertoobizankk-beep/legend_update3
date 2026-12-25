@@ -2819,11 +2819,11 @@ async function avitoEmployeeItemsSync(sql, profile) {
   let saved = 0, preservedManual = 0;
   for (const [itemId, entry] of foundByItem.entries()) {
     const previous = itemOwnerMapV2[itemId];
-    if (previous && ["manual", "manual_call_assignment", "manual_chat"].includes(String(previous.source || ""))) {
+    if (previous && ["manual", "manual_ad_mapping", "manual_call_assignment", "manual_chat"].includes(String(previous.source || ""))) {
       preservedManual++;
       continue;
     }
-    itemOwnerMap[itemId] = entry.profile_id;
+    if (!itemOwnerMap[itemId]) itemOwnerMap[itemId] = entry.profile_id;
     itemOwnerMapV2[itemId] = {
       profile_id: entry.profile_id, employee_id: entry.employee_id,
       category_id: entry.category_id, source: "hierarchy_list_items_by_employee_id",
