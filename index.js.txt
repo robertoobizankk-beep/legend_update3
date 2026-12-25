@@ -3536,7 +3536,8 @@ async function avitoReconcileCallOwners(sql, state, limit = 10000) {
   const calls = await getCollection(sql, "avito_calls");
   const automaticSources = new Set([
     "avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone",
-    "avito_employee_identity_conflict", "avito_employee_mapping_removed", "unresolved"
+    "avito_employee_identity_conflict", "avito_employee_mapping_removed", "unresolved",
+    "crm_personal_phone"
   ]);
   let reassigned = 0, preservedManual = 0, unresolved = 0, conflicts = 0, remaining = 0;
   for (const call of calls) {
@@ -3570,11 +3571,14 @@ async function avitoReconcileCallOwners(sql, state, limit = 10000) {
     if (String(call.owner_id || "") === targetId && call.unassigned !== true) continue;
     if (reassigned >= limit) { remaining++; continue; }
     const phoneId = evidence.phoneMatch.employee_id;
+    const personalPhoneMatch = phoneProfile.profile_id === targetId;
     await putDoc(sql, "avito_calls", call.id, {
       ...call, owner_id: targetId, unassigned: false,
       avito_employee_evidence: evidence.ids,
-      assignment_source: phoneId && mapping[phoneId] === targetId ? "calltracking_seller_phone" : "avito_employee_mapping",
-      assignment_confidence: phoneId && mapping[phoneId] === targetId ? "seller_phone" : "employee_account",
+      assignment_source: personalPhoneMatch ? "crm_personal_phone"
+        : phoneId && mapping[phoneId] === targetId ? "calltracking_seller_phone" : "avito_employee_mapping",
+      assignment_confidence: personalPhoneMatch ? "personal_phone"
+        : phoneId && mapping[phoneId] === targetId ? "seller_phone" : "employee_account",
       updated_at: new Date().toISOString()
     });
     reassigned++;
