@@ -1112,6 +1112,12 @@ async function loadAvitoUnknownIds(){
  if(host)host.innerHTML='<p class="muted">Загружаем неопределённые ID…</p>';
  if(btn)btn.disabled=true;
  try{
+  if(!avitoEmployeeProfiles.length){
+   const employees=await ydbCall({op:'avito_employees_get'});
+   avitoEmployees=employees.employees||[];
+   avitoEmployeeProfiles=employees.profiles||[];
+   renderAvitoEmployeeMapping();
+  }
   const result=await ydbCall({op:'avito_unknown_employee_ids_get'});
   const ids=result.ids||[];
   const toggle=$('avitoUnknownIdsToggleBtn');
