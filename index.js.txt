@@ -2654,9 +2654,14 @@ async function avitoUnknownEmployeeIdsGet(sql, profile) {
   const profileById = new Map(profiles.map(p => [String(p.id), p]));
   const calls = await getCollection(sql, "avito_calls");
   const result = ids.map(employeeId => {
-    const matched = calls.filter(call => String(call.avito_employee_id || "") === employeeId);
+    // Calls are primarily identified by stats_employee_id. avito_employee_id
+    // is only populated after a successful mapping, so filtering on it alone
+    // made every genuinely unknown employee appear to have zero calls.
+    const matched = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.includes(employeeId));
     const ownerId = String(mapping[employeeId] || "");
     const owner = ownerId ? profileById.get(ownerId) : null;
+    const itemIds = [...new Set(matched.map(call => String(call.ad_id || "")).filter(Boolean))];
+    const assignedToOther = matched.filter(call => call.owner_id && String(call.owner_id) !== ownerId);
     return {
       id_kind: "employee_id",
       source: "avito_calls_and_employee_stats",
@@ -2666,8 +2671,13 @@ async function avitoUnknownEmployeeIdsGet(sql, profile) {
       mapped_profile_id: ownerId,
       mapped_profile_name: owner ? String(owner.full_name || owner.name || owner.email || "") : "",
       calls_count: matched.length,
+      assigned_count: matched.filter(call => !!call.owner_id).length,
+      unassigned_count: matched.filter(call => !call.owner_id).length,
+      assigned_to_other_count: assignedToOther.length,
+      unique_items_count: itemIds.length,
+      sample_item_ids: itemIds.slice(0, 8),
       last_call_at: matched.reduce((latest, call) => {
-        const value = String(call.call_time || call.created_at || "");
+        const value = String(call.occurred_at || call.call_time || call.created_at || "");
         return value > latest ? value : latest;
       }, "")
     };
@@ -3409,7 +3419,7 @@ async function avitoMessengerRequest(auth, path, method = "GET", body = null) {
     if (data?.error?.fields) detailParts.push(JSON.stringify(data.error.fields));
     if (Array.isArray(data?.errors)) detailParts.push(JSON.stringify(data.errors));
     const detail = detailParts.filter(Boolean).join(" | ") || raw || "Avito не вернул описание ошибки.";
-    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-distribution-fix-1] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
+    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-distribution-diagnostic-2] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
   }
   return data;
 }
@@ -4034,7 +4044,7 @@ export async function handler(event) {
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
-      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-distribution-fix-1" }, event);
+      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-distribution-diagnostic-2" }, event);
     }
 
     const { sql } = await getDb();
