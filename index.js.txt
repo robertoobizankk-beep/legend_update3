@@ -2421,6 +2421,7 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
     nextState.last_sync_count = progress.imported_total;
     if (progress.history_mode) nextState.last_history_import = { from: progress.from, to: progress.to, completed_at: completedAt, imported: progress.imported_total };
     await putDoc(sql, "avito_view_state", stateId, nextState);
+    const finalDistribution = await avitoReconcileCallOwners(sql, nextState, 10000);
     // Avoid filling the audit log with successful background checks that found no new calls.
     if (mode !== "auto" || progress.imported_total > 0) {
       await addRecord(sql, "audit_log", {
@@ -2433,6 +2434,9 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
       ok: true, connected: true, has_more: false, imported: importedBatch,
       imported_total: progress.imported_total, pages: progress.pages_total,
       skipped: progress.skipped_total, mapped_batch: mappingBatch,
+      distributed_after_sync: finalDistribution.reassigned,
+      unresolved_after_sync: finalDistribution.unresolved,
+      conflicts_after_sync: finalDistribution.conflicts,
       synced_from: progress.from, synced_to: progress.to,
       mapping_warning: [statsError, (progress.unmapped_employee_ids?.length ? "Не сопоставлены ID сотрудников Avito: " + progress.unmapped_employee_ids.join(", ") + "." : "")].filter(Boolean).join(" "),
       message: "Загрузка завершена. Новых звонков: " + progress.imported_total + ". Автоматически сопоставлено в этой порции: " + mappingBatch + "." + (statsError ? " " + statsError : "")
@@ -2441,10 +2445,14 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
 
   state = { ...state, sync_lock_owner: null, sync_lock_until: null };
   await putDoc(sql, "avito_view_state", stateId, state);
+  const batchDistribution = await avitoReconcileCallOwners(sql, state, 10000);
   return {
     ok: true, connected: true, has_more: true, imported: importedBatch,
     imported_total: progress.imported_total, pages: progress.pages_total,
     skipped: progress.skipped_total, mapped_batch: mappingBatch,
+    distributed_after_sync: batchDistribution.reassigned,
+    unresolved_after_sync: batchDistribution.unresolved,
+    conflicts_after_sync: batchDistribution.conflicts,
     progress: { current_range: progress.range_index + 1, total_ranges: progress.ranges.length, offset: progress.offset, from: progress.from, to: progress.to },
     mapping_warning: [statsError, (progress.unmapped_employee_ids?.length ? "Не сопоставлены ID сотрудников Avito: " + progress.unmapped_employee_ids.join(", ") + "." : "")].filter(Boolean).join(" "),
     message: "Порция обработана. Продолжаем загрузку истории."
@@ -3512,26 +3520,63 @@ function avitoCallEmployeeEvidence(call, state) {
 async function avitoReconcileCallOwners(sql, state, limit = 10000) {
   const mapping = state?.employee_profile_map || {};
   const profiles = await getCollection(sql, "profiles");
+  const activeProfileIds = new Set(profiles.filter(p => p.is_active !== false).map(p => String(p.id)));
   const calls = await getCollection(sql, "avito_calls");
   const automaticSources = new Set([
     "avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone",
     "avito_employee_identity_conflict", "avito_employee_mapping_removed", "unresolved",
-    "crm_personal_phone"
+    "crm_personal_phone", "avito_item_owner_snapshot"
   ]);
   let reassigned = 0, preservedManual = 0, unresolved = 0, conflicts = 0, remaining = 0;
   for (const call of calls) {
     const source = String(call.assignment_source || "");
     const isManual = !!call.owner_id && !automaticSources.has(source);
     if (isManual) { preservedManual++; continue; }
+
     const evidence = avitoCallEmployeeEvidence(call, state);
-    const phoneProfile = avitoProfileByPersonalPhone(profiles, call.seller_phone || call.sellerPhone || "");
-    const targetIds = [...new Set([
-      ...evidence.ids.map(id => String(mapping[id] || "")),
-      phoneProfile.profile_id
-    ].filter(Boolean))];
-    const allMapped = evidence.ids.length === 0 || evidence.ids.every(id => !!mapping[id]);
-    const targetId = allMapped && !phoneProfile.ambiguous && targetIds.length === 1 ? targetIds[0] : "";
-    const conflict = targetIds.length > 1 || phoneProfile.ambiguous;
+    const sellerPhone = call.seller_phone || call.sellerPhone || "";
+    const phoneProfile = avitoProfileByPersonalPhone(profiles, sellerPhone);
+    const mappedEvidence = [...new Set(evidence.ids.map(id => String(mapping[id] || "")).filter(id => activeProfileIds.has(id)))];
+    const unmappedEvidence = evidence.ids.some(id => !mapping[id] || !activeProfileIds.has(String(mapping[id])));
+    const statsTarget = !unmappedEvidence && mappedEvidence.length === 1 ? mappedEvidence[0] : "";
+
+    // sellerPhone — номер продавца, на который Avito фактически переадресовал вызов.
+    // Если он однозначно совпал с личным Avito-телефоном сотрудника, это точнее
+    // агрегированной статистики employeeId по объявлению и дню.
+    let targetId = "";
+    let targetSource = "";
+    let targetConfidence = "";
+    let conflict = phoneProfile.ambiguous;
+    if (phoneProfile.profile_id && activeProfileIds.has(phoneProfile.profile_id)) {
+      targetId = phoneProfile.profile_id;
+      targetSource = "crm_personal_phone";
+      targetConfidence = "seller_phone_exact";
+      if (mappedEvidence.some(id => id !== targetId) || (evidence.ids.length && unmappedEvidence)) conflict = true;
+    } else if (statsTarget) {
+      targetId = statsTarget;
+      const rosterPhoneId = evidence.phoneMatch.employee_id;
+      targetSource = rosterPhoneId && mapping[rosterPhoneId] === targetId
+        ? "calltracking_seller_phone" : "avito_stats_daily";
+      targetConfidence = rosterPhoneId && mapping[rosterPhoneId] === targetId
+        ? "seller_phone_employee" : "item_day_employee_stats";
+    } else if (!phoneProfile.ambiguous && evidence.ids.length === 0) {
+      // listItemsByEmployeeIdV1 показывает текущего владельца объявления, а не
+      // исторического. Используем снимок только для звонков, случившихся ПОСЛЕ
+      // получения этого снимка; старые звонки по текущему владельцу не переписываем.
+      const itemId = String(call.ad_id || call.item_id || "");
+      const itemEntry = itemId ? state?.item_owner_map_v2?.[itemId] : null;
+      const snapshotAt = Date.parse(itemEntry?.synced_at || "");
+      const callAt = Date.parse(call.occurred_at || call.call_time || "");
+      const itemProfileId = String(itemEntry?.profile_id || "");
+      if (itemEntry?.source === "hierarchy_list_items_by_employee_id"
+          && Number.isFinite(snapshotAt) && Number.isFinite(callAt) && callAt >= snapshotAt
+          && activeProfileIds.has(itemProfileId)) {
+        targetId = itemProfileId;
+        targetSource = "avito_item_owner_snapshot";
+        targetConfidence = "current_listing_owner_snapshot";
+      }
+    }
+
     if (conflict) conflicts++;
     if (!targetId) {
       if (call.owner_id && automaticSources.has(source)) {
@@ -3540,24 +3585,25 @@ async function avitoReconcileCallOwners(sql, state, limit = 10000) {
           ...call, owner_id: null, unassigned: true,
           assignment_source: conflict ? "avito_employee_identity_conflict" : "avito_employee_mapping_removed",
           assignment_confidence: conflict ? "conflict" : "unresolved",
-          avito_employee_evidence: evidence.ids, updated_at: new Date().toISOString()
+          avito_employee_evidence: evidence.ids,
+          avito_employee_match_conflict: conflict,
+          updated_at: new Date().toISOString()
         });
         reassigned++;
       }
       unresolved++;
       continue;
     }
-    if (String(call.owner_id || "") === targetId && call.unassigned !== true) continue;
+    if (String(call.owner_id || "") === targetId && call.unassigned !== true
+        && String(call.assignment_source || "") === targetSource
+        && !!call.avito_employee_match_conflict === !!conflict) continue;
     if (reassigned >= limit) { remaining++; continue; }
-    const phoneId = evidence.phoneMatch.employee_id;
-    const personalPhoneMatch = phoneProfile.profile_id === targetId;
     await putDoc(sql, "avito_calls", call.id, {
       ...call, owner_id: targetId, unassigned: false,
       avito_employee_evidence: evidence.ids,
-      assignment_source: personalPhoneMatch ? "crm_personal_phone"
-        : phoneId && mapping[phoneId] === targetId ? "calltracking_seller_phone" : "avito_employee_mapping",
-      assignment_confidence: personalPhoneMatch ? "personal_phone"
-        : phoneId && mapping[phoneId] === targetId ? "seller_phone" : "employee_account",
+      avito_employee_match_conflict: conflict,
+      assignment_source: targetSource,
+      assignment_confidence: targetConfidence,
       updated_at: new Date().toISOString()
     });
     reassigned++;
