@@ -1048,6 +1048,7 @@ async function runAvitoFullSync(){
    report.push('Сотрудники Avito: получено '+avitoEmployees.length+'. Существующие ручные сопоставления сохранены.');
   }catch(error){report.push('Сотрудники Avito: ошибка — '+(error.message||error));}
 
+  try{await loadAvito();}catch{}
   step('2/3 · Синхронизируем звонки Avito…');
   try{
    let payload={op:'avito_calltracking_sync'};
@@ -1073,7 +1074,7 @@ async function runAvitoFullSync(){
 
   step('3/3 · Обновляем переписки и сообщения Avito…');
   try{
-   const messages=await ydbCall({op:'avito_messenger_sync_messages',...(profile?.role==='boss'?{full_history:true}:{})});
+   const messages=await ydbCall({op:'avito_messenger_sync_messages'});
    await loadAvitoMessenger(true);
    report.push('Сообщения: проверено чатов '+(messages.chats_checked||0)+', новых сообщений '+(messages.new_messages||0)+(messages.full_history?' (полная история)':' (новые сообщения)')+'.');
   }catch(error){report.push('Сообщения: ошибка — '+(error.message||error));}
