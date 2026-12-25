@@ -2913,8 +2913,39 @@ async function avitoDataAudit(sql, profile) {
   let messenger = { ok: false, error: "", chats_total: 0, assigned: 0, unassigned: 0, by_source: {}, with_item_id: 0, with_seller_user_id: 0, samples: [] };
   try {
     const listed = await avitoMessengerListChats(sql, profile, {});
+    const unresolvedForProbe = (listed.chats || []).filter(chat => !chat.owner_id).slice(0, 5);
+    const chatIdentityProbes = [];
+    if (unresolvedForProbe.length) {
+      const auth = await avitoMessengerCredentials(profile);
+      for (const chat of unresolvedForProbe) {
+        try {
+          const detail = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats/" + encodeURIComponent(String(chat.id)));
+          const root = detail?.chat || detail?.result || detail || {};
+          const identityFields = [];
+          const walk = (value, path = "", depth = 0) => {
+            if (!value || typeof value !== "object" || depth > 4 || identityFields.length >= 60) return;
+            for (const [key, child] of Object.entries(value)) {
+              const next = path ? path + "." + key : key;
+              if (/employee|seller|owner|account|company|user.?id/i.test(key) && (typeof child === "string" || typeof child === "number")) {
+                identityFields.push({ path: next, value: String(child).slice(0, 80) });
+              } else if (child && typeof child === "object") walk(child, next, depth + 1);
+            }
+          };
+          walk(root);
+          chatIdentityProbes.push({
+            chat_id: String(chat.id), item_id: String(chat.item_id || ""),
+            root_keys: Object.keys(root).slice(0, 40),
+            context_keys: Object.keys(root?.context?.value || root?.context || {}).slice(0, 40),
+            identity_fields: identityFields
+          });
+        } catch (error) {
+          chatIdentityProbes.push({ chat_id: String(chat.id), error: String(error?.message || error).slice(0, 180) });
+        }
+      }
+    }
     messenger = {
       ok: true, error: "", chats_total: Number(listed.total || 0),
+      chat_identity_probes: chatIdentityProbes,
       assigned: (listed.chats || []).filter(chat => !!chat.owner_id).length,
       unassigned: (listed.chats || []).filter(chat => !chat.owner_id).length,
       by_source: (listed.chats || []).reduce((out, chat) => { const key = String(chat.owner_source || "unknown"); out[key] = (out[key] || 0) + 1; return out; }, {}),
