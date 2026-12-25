@@ -3779,7 +3779,7 @@ export async function handler(event) {
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
-      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-21-commercial-push-1" }, event);
+      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-sync-hotfix-2" }, event);
     }
 
     const { sql } = await getDb();
@@ -3892,7 +3892,7 @@ export async function handler(event) {
     if (input.op === "set") return response(200, await setDocument(sql, profile, user, input), event);
     if (input.op === "del") return response(200, await deleteDocument(sql, profile, user, input), event);
 
-    return response(400, { error: "Неизвестная операция." }, event);
+    return response(400, { error: "Неизвестная операция: " + String(input.op || "(не задана)").slice(0, 80) }, event);
   } catch (error) {
     console.error("Legendiz CRM function error:", error);
     return response(error?.statusCode || 500, { error: error?.message || String(error) }, event);
