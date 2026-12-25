@@ -463,14 +463,13 @@ th,td{padding:10px 9px}
 <div class="muted" id="avitoHistoryProgress">Можно загрузить прошлые звонки за выбранный период. При большом объёме CRM продолжит импорт порциями.</div>
 </section>
 <section class="avito-section" id="avitoPersonalIdentitySection">
- <div class="avito-section-heading"><div><h2>Мои данные для распределения Avito</h2><p>Заполните личный номер и идентификаторы своего аккаунта. Эти данные помогут CRM точнее определять, кто принял звонок или получил переписку.</p></div></div>
+ <div class="avito-section-heading"><div><h2>Мои данные для распределения Avito</h2><p>Укажите ID своего аккаунта Avito и номер телефона, который привязан именно к этому аккаунту. Эти данные помогут CRM точнее распределять звонки и переписки.</p></div></div>
  <div class="avito-filters">
-  <label>Мой личный номер <input id="avitoMyPhone" type="tel" placeholder="+7 999 123-45-67" autocomplete="tel"></label>
-  <label>Мой Avito employee ID <input id="avitoMyEmployeeId" inputmode="numeric" placeholder="Например, 10092118"></label>
-  <label>Мой Avito account ID <input id="avitoMyAccountId" inputmode="numeric" placeholder="Личный ID аккаунта Avito"></label>
+  <label>Мой Avito account ID <input id="avitoMyAccountId" inputmode="numeric" placeholder="ID личного аккаунта Avito"></label>
+  <label>Телефон, привязанный к Avito <input id="avitoMyPhone" type="tel" placeholder="+7 999 123-45-67" autocomplete="tel"></label>
   <button id="avitoMyIdentitySaveBtn" class="primary" onclick="saveMyAvitoIdentity()">Сохранить мои данные</button>
  </div>
- <p class="muted" id="avitoMyIdentityStatus" role="status" aria-live="polite">Avito ID указывайте только свой. Account ID — личный, не общий корпоративный; введённые значения являются данными сотрудника и не проходят отдельную проверку в Avito API.</p>
+ <p class="muted" id="avitoMyIdentityStatus" role="status" aria-live="polite">Указывайте личный аккаунт, а не общий корпоративный. Введённые данные не проходят отдельную проверку в Avito API.</p>
 </section>
 <section class="avito-section" id="avitoEmployeeMappingSection">
 <div class="avito-section-heading"><div><h2>Сотрудники Avito и CRM</h2><p>Закрепите аккаунт сотрудника Avito за профилем CRM. После назначения звонки, которые Avito относит к этому сотруднику, будут автоматически попадать назначенному менеджеру.</p></div><button id="avitoEmployeesLoadBtn" onclick="loadAvitoEmployees()">Загрузить сотрудников Avito</button></div>
@@ -1416,9 +1415,8 @@ async function runAvitoApiDiagnostics(){
  }finally{if(btn){btn.disabled=false;btn.textContent=original||'Проверить остальные API';}}
 }
 function renderAvitoIdentityForm(){
- const phone=$('avitoMyPhone'),employee=$('avitoMyEmployeeId'),account=$('avitoMyAccountId');
+ const phone=$('avitoMyPhone'),account=$('avitoMyAccountId');
  if(phone)phone.value=profile?.phone||'';
- if(employee)employee.value=profile?.avito_employee_id||'';
  if(account)account.value=profile?.avito_account_id||'';
 }
 async function saveMyAvitoIdentity(){
@@ -1427,7 +1425,6 @@ async function saveMyAvitoIdentity(){
  try{
   const result=await ydbCall({op:'avito_employee_identity_save',
    phone:$('avitoMyPhone')?.value||'',
-   employee_id:$('avitoMyEmployeeId')?.value||'',
    account_id:$('avitoMyAccountId')?.value||''
   });
   profile={...profile,...(result.profile||{})};
