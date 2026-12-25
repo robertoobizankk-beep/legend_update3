@@ -2720,7 +2720,20 @@ async function avitoEmployeeMapSave(sql, profile, input) {
     const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict", "avito_employee_mapping_removed"].includes(source);
     if (isManual) continue;
     if (targetIds.length !== 1) {
-      if (targetIds.length > 1 && call.owner_id) {
+      // Remove stale automatic owners when a mapping is cleared. Never touch
+      // manual assignments: those were skipped above via isManual.
+      if (call.owner_id && targetIds.length === 0 &&
+          ["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(source)) {
+        if (reassigned >= 2000) { remaining++; continue; }
+        await putDoc(sql, "avito_calls", call.id, {
+          ...call, owner_id: null, unassigned: true,
+          assignment_source: "avito_employee_mapping_removed",
+          assignment_confidence: "unresolved",
+          avito_employee_evidence: evidence.ids,
+          updated_at: new Date().toISOString()
+        });
+        reassigned++;
+      } else if (targetIds.length > 1 && call.owner_id) {
         if (reassigned >= 2000) { remaining++; continue; }
         await putDoc(sql, "avito_calls", call.id, { ...call, owner_id: null, unassigned: true, assignment_source: "avito_employee_identity_conflict", assignment_confidence: "conflict", avito_employee_evidence: evidence.ids, updated_at: new Date().toISOString() });
         reassigned++;
@@ -3479,10 +3492,12 @@ function avitoMessengerResolveOwner(chat, state, owners, assignmentDoc) {
   // the hierarchy employeeId. Never compare those namespaces directly.
   const verifiedSellerOwner = sellerUserId ? String(state?.messenger_seller_profile_map?.[sellerUserId] || "") : "";
   const itemOwner = itemId ? String(owners.get(itemId) || "") : "";
-  const ownerId = manualChatOwner || verifiedSellerOwner || itemOwner || "";
+  // A chat belongs to the listing first. A seller_user_id can be a shared
+  // corporate account, so its mapping must never override a known item owner.
+  const ownerId = manualChatOwner || itemOwner || verifiedSellerOwner || "";
   const ownerSource = manualChatOwner ? "manual_chat"
-    : verifiedSellerOwner ? "verified_seller_account_map"
     : itemOwner ? "item_owner_map"
+    : verifiedSellerOwner ? "verified_seller_account_map"
     : "unresolved";
   return { chatId, itemId, sellerUserId, ownerId, ownerSource };
 }
