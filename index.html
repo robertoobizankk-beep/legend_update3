@@ -1279,6 +1279,10 @@ async function saveAvitoAccountMappings(){
  }catch(error){alert(error.message||'Не удалось сохранить привязки аккаунтов.');}
  finally{if(btn){btn.disabled=false;btn.textContent='Сохранить привязки аккаунтов';}}
 }
+async function syncAvitoListingOwnersAfterEmployeeMapping(){
+ const result=await ydbCall({op:'avito_employee_items_sync'});
+ return 'Объявлений найдено: '+Number(result.items_found||0)+', распределено: '+Number(result.mapped_items||0)+', неоднозначных: '+Number(result.ambiguous_items||0)+(result.warning?' · '+result.warning:'');
+}
 async function loadAvitoEmployees(){
  const btn=$('avitoEmployeesLoadBtn');if(btn)btn.disabled=true;
  try{
@@ -1286,6 +1290,15 @@ async function loadAvitoEmployees(){
   avitoEmployees=result.employees||[];avitoEmployeeProfiles=result.profiles||[];
   renderAvitoEmployeeMapping();
   const save=$('avitoEmployeeMappingSaveBtn');if(save)save.disabled=false;
+  const distribution=result.distribution||{};
+  let status='Сотрудники загружены. Автосопоставлено: '+Number(result.auto_mapped?.email||0)+' по email, '+Number(result.auto_mapped?.exact_name||0)+' по ФИО, '+Number(result.auto_mapped?.stats_aliases||0)+' дополнительных ID. Перераспределено звонков: '+Number(distribution.reassigned||0)+'.';
+  if($('avitoHistoryProgress'))$('avitoHistoryProgress').textContent=status+' Синхронизируем объявления для автоматического распределения сообщений…';
+  try{
+   const ownership=await syncAvitoListingOwnersAfterEmployeeMapping();
+   if($('avitoHistoryProgress'))$('avitoHistoryProgress').textContent=status+' '+ownership;
+  }catch(syncError){
+   if($('avitoHistoryProgress'))$('avitoHistoryProgress').textContent=status+' Не удалось обновить владельцев объявлений: '+(syncError.message||syncError);
+  }
  }catch(e){alert(e.message||'Не удалось получить сотрудников Avito.');}
  finally{if(btn)btn.disabled=false;}
 }
@@ -1334,7 +1347,9 @@ async function saveAvitoEmployeeMapping(){
   for(const e of avitoEmployees)e.crm_profile_id=$('avitoMap_'+e.employee_id)?.value||'';
   if($('avitoHistoryProgress'))$('avitoHistoryProgress').textContent=(result.message||'Сопоставление сохранено.')+' Всего автоматически распределено: '+reassigned+'.';
   await loadAvito();
-  alert((result.message||'Сопоставление сохранено.')+' Всего автоматически распределено: '+reassigned+'.'+(result.remaining_count?' Остались звонки для продолжения: '+result.remaining_count+'.':''));
+  let ownershipStatus='';
+  try{ownershipStatus=' '+await syncAvitoListingOwnersAfterEmployeeMapping();}catch(syncError){ownershipStatus=' Не удалось обновить распределение сообщений: '+(syncError.message||syncError);}
+  alert((result.message||'Сопоставление сохранено.')+' Всего автоматически распределено: '+reassigned+'.'+(result.remaining_count?' Остались звонки для продолжения: '+result.remaining_count+'.':'')+ownershipStatus);
 
  }catch(e){alert(e.message||'Не удалось сохранить сопоставление.');}
  finally{if(btn){btn.disabled=false;btn.textContent='Сохранить сопоставление';}}
