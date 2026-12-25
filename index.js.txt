@@ -3418,8 +3418,12 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
   const seenAt = Number(seenDoc?.seen_at || 0);
   const assignmentDoc = await getDoc(sql, "avito_view_state", "messenger_assignments") || { chat_owner_map: {} };
   const chats = [];
-  for (let offset = 0; offset < 1000; offset += 100) {
-    const data = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=100&offset=" + offset);
+  const pageSize = Math.max(1, Math.min(100, Number(input.limit) || 100));
+  const startOffset = Math.max(0, Math.min(10000, Number(input.offset) || 0));
+  let nextOffset = startOffset, hasMore = false;
+  const maxOffset = input.summary_only === true ? startOffset + pageSize : 10000;
+  for (let offset = startOffset; offset < maxOffset; offset += pageSize) {
+    const data = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=" + pageSize + "&offset=" + offset);
     const rows = data?.chats || data?.items || data?.result?.chats || data?.result?.items || data?.result || [];
     if (!Array.isArray(rows) || !rows.length) break;
     for (const chat of rows) {
@@ -3458,7 +3462,14 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
         chat_type: String(chat?.type || chat?.chat_type || "u2i")
       });
     }
-    if (input.summary_only === true || rows.length < 100) break;
+    if (rows.length === pageSize) {
+      nextOffset = offset + rows.length;
+      hasMore = nextOffset < 10000;
+    } else {
+      hasMore = false;
+      nextOffset = 0;
+    }
+    if (input.summary_only === true || rows.length < pageSize) break;
   }
   const profiles = await getCollection(sql, "profiles");
   const profileNames = new Map(profiles.map(p => [String(p.id), String(p.full_name || p.email || p.id)]));
@@ -3467,7 +3478,7 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
   const unanswered = chats.filter(chat => chat.requires_reply);
   const personalDoc = await getDoc(sql, "avito_view_state", "messenger_personal_templates_" + String(profile.id));
   return {
-    ok: true, chats, total: chats.length, unanswered_count: unanswered.length,
+    ok: true, chats, total: chats.length, has_more: hasMore, next_offset: hasMore ? nextOffset : 0, unanswered_count: unanswered.length,
     unassigned_count: chats.filter(chat => !chat.owner_id).length,
     new_unread_count: chats.filter(chat => chat.has_new_message).length,
     can_view_all: isLeader(profile),
@@ -3529,9 +3540,11 @@ async function avitoMessengerSyncMessages(sql, profile, input = {}) {
   const syncState = await getDoc(sql, "avito_view_state", syncId) || { id: syncId };
   const now = Date.now();
   if (!fullHistory && Number(syncState.auto_lock_until || 0) > now) return { ok: true, skipped: true, new_messages: 0, changed_chat_ids: [] };
-  if (!fullHistory) await putDoc(sql, "avito_view_state", syncId, { ...syncState, id: syncId, auto_lock_until: now + 15000 });
+  if (!fullHistory) await putDoc(sql, "avito_view_state", syncId, { ...syncState, id: syncId, auto_lock_until: now + 90000 });
   try {
-    const listed = await avitoMessengerListChats(sql, profile, {});
+    const cursorKey = fullHistory ? "history_chat_offset" : "auto_chat_offset";
+    const chatOffset = Number(syncState[cursorKey] || 0);
+    const listed = await avitoMessengerListChats(sql, profile, { summary_only: true, limit: 20, offset: chatOffset });
     const auth = await avitoMessengerCredentials(profile);
     const clearedAt = fullHistory ? 0 : Number(syncState.history_cleared_at || 0);
     let newMessages = 0;
@@ -3576,8 +3589,17 @@ async function avitoMessengerSyncMessages(sql, profile, input = {}) {
         changedChatIds.push(chatId);
       }
     }
-    await putDoc(sql, "avito_view_state", syncId, { ...syncState, id: syncId, auto_lock_until: 0, last_sync_at: new Date().toISOString(), history_cleared_at: fullHistory ? 0 : Number(syncState.history_cleared_at || 0), last_imported_messages: newMessages });
-    return { ok: true, new_messages: newMessages, changed_chat_ids: changedChatIds, chats_checked: (listed.chats || []).length, full_history: fullHistory };
+    await putDoc(sql, "avito_view_state", syncId, {
+      ...syncState, id: syncId, auto_lock_until: 0, last_sync_at: new Date().toISOString(),
+      history_cleared_at: fullHistory ? 0 : Number(syncState.history_cleared_at || 0),
+      last_imported_messages: newMessages,
+      [cursorKey]: listed.has_more ? Number(listed.next_offset || 0) : 0
+    });
+    return {
+      ok: true, new_messages: newMessages, changed_chat_ids: changedChatIds,
+      chats_checked: (listed.chats || []).length, full_history: fullHistory,
+      has_more_chats: !!listed.has_more, next_chat_offset: listed.has_more ? Number(listed.next_offset || 0) : 0
+    };
   } catch (error) {
     const latest = await getDoc(sql, "avito_view_state", syncId) || syncState;
     await putDoc(sql, "avito_view_state", syncId, { ...latest, id: syncId, auto_lock_until: 0 });
