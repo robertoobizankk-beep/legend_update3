@@ -3126,11 +3126,22 @@ async function avitoApiDiagnostics(sql, profile) {
     await putDoc(sql, "avito_view_state", "corporate_calltracking", { ...callState, id: "corporate_calltracking", last_calltracking_request_at: new Date().toISOString() });
     const rawCalls = ct.data?.calls || ct.data?.result?.calls || (Array.isArray(ct.data) ? ct.data : []), calls = Array.isArray(rawCalls) ? rawCalls : [];
     const dayMap = new Map();
+    const itemMap = new Map();
+    const diagDateKey = value => {
+      if (value == null || value === "") return "";
+      const raw = String(value).trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+      const numeric = Number(raw);
+      if (Number.isFinite(numeric) && numeric > 0) return new Date(numeric < 1000000000000 ? numeric * 1000 : numeric).toISOString().slice(0, 10);
+      const parsed = Date.parse(raw);
+      return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : "";
+    };
     for (const row of statsItems) {
       const itemId = String(row?.itemId ?? row?.item_id ?? ""), employeeId = String(row?.employeeId ?? row?.employee_id ?? "");
       if (!itemId || itemId === "0" || !employeeId) continue;
+      if (employeeId !== "0") { if (!itemMap.has(itemId)) itemMap.set(itemId, new Set()); itemMap.get(itemId).add(employeeId); }
       for (const day of (Array.isArray(row?.days) ? row.days : [])) {
-        const date = String(day?.date || "").slice(0, 10);
+        const date = diagDateKey(day?.date);
         if (!date || Number(day?.calls || 0) <= 0) continue;
         const key = date + "|" + itemId;
         if (!dayMap.has(key)) dayMap.set(key, new Set());
@@ -3158,7 +3169,7 @@ async function avitoApiDiagnostics(sql, profile) {
       else if (phoneIds?.size > 1) phoneAmbiguous++;
       if (!itemId || itemId === "0") { noItem++; continue; }
       withItem++;
-      const date = String(call?.callTime || call?.call_time || "").slice(0, 10), ids = dayMap.get(date + "|" + itemId);
+      const date = diagDateKey(call?.callTime || call?.call_time || ""), ids = dayMap.get(date + "|" + itemId) || itemMap.get(itemId);
       if (!ids?.size) {
         noMatch++;
         if (phoneIds?.size === 1 && examples.length < 8) {
