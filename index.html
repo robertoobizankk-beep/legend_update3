@@ -392,6 +392,21 @@ th,td{padding:10px 9px}
 #modal.avm-modal .avito-move-unknown{font-size:11px}
 @media(max-width:650px){#modal.avm-modal .avd-results{max-height:calc(100dvh - 285px)}#modal.avm-modal .avd-summary{gap:7px 12px}}
 </style>
+<style id="avito-data-audit-v1">
+#modal.avm-modal.avd-modal .avd-audit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:7px;margin:8px 0 14px}
+#modal.avm-modal.avd-modal .avd-summary-item{padding:9px 10px;border:1px solid #3d4852;border-radius:9px;background:#222a32;min-width:0}
+#modal.avm-modal.avd-modal .avd-summary-item span{display:block;color:#aeb8c2;font-size:10px;line-height:1.35}
+#modal.avm-modal.avd-modal .avd-summary-item b{display:block;margin-top:4px;color:#f4eee4;font-size:16px;overflow-wrap:anywhere}
+#modal.avm-modal.avd-modal .avd-audit-section{margin:9px 0;padding:10px 12px;border:1px solid #39434d;border-radius:9px;background:#202830}
+#modal.avm-modal.avd-modal .avd-audit-section>strong{display:block;margin-bottom:7px;color:#e8e2d7;font-size:12px}
+#modal.avm-modal.avd-modal .avd-audit-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #35404a;color:#c5ced6;font-size:11px;overflow-wrap:anywhere}
+#modal.avm-modal.avd-modal .avd-audit-row:last-child{border-bottom:0}
+#modal.avm-modal.avd-modal .avd-audit-row b{flex:none;color:#f0d7a8}
+#modal.avm-modal.avd-modal .avd-audit-section summary{cursor:pointer;color:#e8e2d7;font-size:12px;font-weight:700}
+#modal.avm-modal.avd-modal .avd-audit-section pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c5ced6;font-size:10px}
+#modal.avm-modal.avd-modal .avd-audit-error{padding:9px;border:1px solid #a34f4f;border-radius:8px;color:#f1a0a0;font-size:11px}
+#modal.avm-modal.avd-modal h3{margin:15px 0 7px;font-size:13px;color:#f0e8dc}
+</style>
 </head>
 <body>
 <div id="login" class="login"><h1>Легендиз CRM</h1><p class="muted">Вход для сотрудников отдела продаж</p><label>Email</label><input id="email" type="email" autocomplete="username" placeholder="name@company.ru"><label>Пароль</label><input id="password" type="password" autocomplete="current-password"><div class="actions"><button class="primary" id="loginBtn" onclick="signIn()">Войти</button></div><p id="loginMsg" class="muted"></p><div id="bootstrapBox" class="hidden" style="border-top:1px solid var(--line);margin-top:18px;padding-top:14px"><h2>Первичная настройка CRM</h2><p class="subtle">Создайте первую учётную запись руководителя. Ключ первичной настройки задаётся отдельно в настройках Cloud Function и не хранится в этом файле.</p><label>Имя руководителя</label><input id="setupName" value="Расина" autocomplete="name"><label>Email руководителя</label><input id="setupEmail" type="email" value="rasinalegendiz@legend.ru" autocomplete="email"><label>Новый пароль (не менее 10 символов)</label><input id="setupPassword" type="password" autocomplete="new-password"><label>Ключ первичной настройки</label><input id="setupSecret" type="password" autocomplete="off"><div class="actions"><button class="primary" onclick="bootstrapAdmin()">Создать учётную запись руководителя</button></div><p id="setupMsg" class="muted"></p></div></div>
@@ -440,7 +455,7 @@ th,td{padding:10px 9px}
 <div class="avito-page">
 <header class="avito-hero">
 <div class="avito-hero-copy"><div class="avito-eyebrow">ИСТОЧНИК ОБРАЩЕНИЙ</div><h1>Звонки с Авито</h1><p>Все обращения в одном месте. Сотрудник видит свои звонки, руководство — звонки всей компании.</p></div>
-<div class="avito-hero-actions"><button id="avitoCheckBtn" onclick="runAvitoCallTracking('check')" class="hidden avito-btn-secondary">Проверить подключение</button><button id="avitoDiagnosticsBtn" onclick="runAvitoApiDiagnostics()" class="hidden avito-btn-secondary">Диагностика</button><button id="avitoSyncBtn" class="primary hidden avito-btn-primary" onclick="runAvitoCallTracking('sync')">↻ Обновить звонки</button><button id="avitoFullSyncBtn" class="primary hidden avito-btn-primary" onclick="runAvitoFullSync()">Полная синхронизация</button></div><div id="avitoFullSyncStatus" class="muted" role="status" aria-live="polite"></div>
+<div class="avito-hero-actions"><button id="avitoCheckBtn" onclick="runAvitoCallTracking('check')" class="hidden avito-btn-secondary">Проверить подключение</button><button id="avitoDiagnosticsBtn" onclick="runAvitoApiDiagnostics()" class="hidden avito-btn-secondary">Диагностика</button><button id="avitoSyncBtn" class="primary hidden avito-btn-primary" onclick="runAvitoCallTracking('sync')">↻ Обновить звонки</button><button id="avitoFullSyncBtn" class="primary hidden avito-btn-primary" onclick="runAvitoFullSync()">Полная синхронизация</button><button id="avitoDataAuditBtn" class="hidden avito-btn-secondary" onclick="runAvitoDataAudit()">Сверка данных</button></div><div id="avitoFullSyncStatus" class="muted" role="status" aria-live="polite"></div>
 </header>
 <section class="avito-section avito-history-tools">
 <div class="avito-section-heading"><div><h2>Загрузка истории звонков</h2><p>Первичная загрузка старых звонков. Повторные запуски не создают дубликаты.</p></div></div>
@@ -1074,8 +1089,13 @@ async function runAvitoFullSync(){
    report.push('Сотрудники Avito: получено '+avitoEmployees.length+'. Существующие ручные сопоставления сохранены.');
   }catch(error){report.push('Сотрудники Avito: ошибка — '+(error.message||error));}
 
+  step('2/4 · Получаем фактическую привязку объявлений к сотрудникам Avito…');
+  try{
+   const ownership=await ydbCall({op:'avito_employee_items_sync'});
+   report.push('Объявления сотрудников: найдено '+Number(ownership.items_found||0)+', привязано '+Number(ownership.mapped_items||0)+', неоднозначных '+Number(ownership.ambiguous_items||0)+(ownership.warning?' · '+ownership.warning:''));
+  }catch(error){report.push('Объявления сотрудников: ошибка — '+(error.message||error));}
   try{await loadAvito();}catch{}
-  step('2/3 · Синхронизируем звонки Avito…');
+  step('3/4 · Синхронизируем звонки Avito…');
   try{
    let payload={op:'avito_calltracking_sync'};
    if(!avitoData.sync_progress){
@@ -1098,14 +1118,16 @@ async function runAvitoFullSync(){
    report.push('Звонки: синхронизация завершена, новых записей '+(calls.imported_total||0)+'. '+(calls.mapping_warning||''));
   }catch(error){report.push('Звонки: ошибка — '+(error.message||error));}
 
-  step('3/3 · Обновляем переписки и сообщения Avito…');
+  step('4/4 · Обновляем переписки и сообщения Avito…');
   try{
    const messages=await ydbCall({op:'avito_messenger_sync_messages'});
    await loadAvitoMessenger(true);
    report.push('Сообщения: проверено чатов '+(messages.chats_checked||0)+', новых сообщений '+(messages.new_messages||0)+(messages.full_history?' (полная история)':' (новые сообщения)')+'.');
   }catch(error){report.push('Сообщения: ошибка — '+(error.message||error));}
 
-  try{await loadAvito();}catch{}
+  const refreshResult=await loadAvito();
+  if(!refreshResult.ok)report.push('Отображение данных CRM: ошибка загрузки — '+refreshResult.error);
+  else report.push('Данные журнала CRM: '+refreshResult.calls_count+' звонков, назначено '+refreshResult.assigned_count+', без ответственного '+refreshResult.unassigned_count+'.');
   const failed=report.some(line=>line.includes('ошибка'));
   step((failed?'Синхронизация завершена частично. ':'Синхронизация завершена. ')+report.join(' · '));
   alert((failed?'Синхронизация завершена частично:':'Полная синхронизация завершена:')+'\n\n'+report.join('\n\n')+'\n\nНеоднозначные и неизвестные ID не назначаются сотрудникам автоматически. Проверьте раздел «Сотрудники Avito и CRM» и сохраните подтверждённые соответствия.');
@@ -1247,6 +1269,33 @@ async function saveAvitoEmployeeMapping(){
  }catch(e){alert(e.message||'Не удалось сохранить сопоставление.');}
  finally{if(btn){btn.disabled=false;btn.textContent='Сохранить сопоставление';}}
 }
+async function runAvitoDataAudit(){
+ const btn=$('avitoDataAuditBtn');if(btn){btn.disabled=true;btn.textContent='Сверяем…';}
+ try{
+  const data=await ydbCall({op:'avito_data_audit'});
+  const calls=data.ydb_calls||{},employees=data.employees||{},items=data.item_ownership||{},messages=data.messenger||{};
+  const stat=(label,value)=>'<div class="avd-summary-item"><span>'+label+'</span><b>'+esc(value)+'</b></div>';
+  const callRows=Object.entries(calls.by_assignment_source||{}).map(([name,count])=>'<div class="avd-audit-row"><span>'+esc(name)+'</span><b>'+Number(count)+'</b></div>').join('');
+  const chatRows=Object.entries(messages.by_source||{}).map(([name,count])=>'<div class="avd-audit-row"><span>'+esc(name)+'</span><b>'+Number(count)+'</b></div>').join('');
+  const sampleCalls=(calls.samples||[]).map(x=>'<div class="avd-audit-row"><span>Звонок '+esc(x.id)+' · '+esc(x.occurred_at||'без даты')+' · объявление '+esc(x.ad_id||'—')+' · employeeId '+esc(x.avito_employee_id||'—')+' · owner '+esc(x.owner_id||'—')+'</span><b>'+esc(x.assignment_source||'без назначения')+'</b></div>').join('');
+  const sampleChats=(messages.samples||[]).map(x=>'<div class="avd-audit-row"><span>Чат '+esc(x.chat_id)+' · объявление '+esc(x.item_id||'—')+' · seller user '+esc(x.seller_user_id||'—')+' · owner '+esc(x.owner_id||'—')+'</span><b>'+esc(x.owner_source||'не определён')+'</b></div>').join('');
+  const html='<div class="avito-section-heading avd-heading"><div><h2>Сверка данных Avito и CRM</h2><p>'+esc(new Date(data.checked_at||Date.now()).toLocaleString('ru-RU'))+'</p></div><button onclick="avmCloseModal()">Закрыть</button></div>'+
+   '<h3>Звонки в базе CRM</h3><div class="avd-audit-grid">'+stat('Всего записей',calls.total||0)+stat('Назначено',calls.assigned||0)+stat('Без ответственного',calls.unassigned||0)+stat('С employeeId',calls.calls_with_employee_id||0)+stat('employeeId сопоставлен',calls.employee_id_already_mapped||0)+'</div>'+
+   '<div class="avd-audit-section"><strong>Источники назначения</strong>'+(callRows||'<p>Нет записей.</p>')+'</div>'+
+   '<h3>Сотрудники и объявления</h3><div class="avd-audit-grid">'+stat('Сотрудников Avito',employees.official_roster||0)+stat('Сопоставлений CRM',employees.mapped_employees||0)+stat('Объявлений в карте',items.items_mapped||0)+stat('Последняя синхронизация объявлений',items.last_synced_at||'не выполнялась')+'</div>'+
+   '<h3>Переписки Avito</h3><div class="avd-audit-grid">'+stat('Чатов получено',messages.chats_total||0)+stat('Распределено',messages.assigned||0)+stat('Не распределено',messages.unassigned||0)+stat('С itemId',messages.with_item_id||0)+stat('С seller user ID',messages.with_seller_user_id||0)+stat('Историй в CRM',messages.stored_chat_histories||0)+stat('Сохранено сообщений',messages.stored_messages||0)+'</div>'+
+   '<div class="avd-audit-section"><strong>Источники распределения чатов</strong>'+(chatRows||'<p>Нет данных о распределении.</p>')+'</div>'+
+   (messages.error?'<p class="avd-audit-error">Ошибка получения чатов: '+esc(messages.error)+'</p>':'')+
+   '<details class="avd-audit-section"><summary>Примеры звонков из базы</summary>'+(sampleCalls||'<p>Звонков нет.</p>')+'</details>'+
+   '<details class="avd-audit-section"><summary>Примеры чатов из Avito</summary>'+(sampleChats||'<p>Чатов нет.</p>')+'</details>'+
+   '<details class="avd-audit-section"><summary>Последняя синхронизация объявлений</summary><pre>'+esc(JSON.stringify(items.last_sync_summary||{},null,2))+'</pre></details>'+
+   '<p class="avd-footer">'+esc(data.note||'Сверка завершена.')+'</p>';
+  avmOpenModal(html);$('modal').classList.add('avd-modal');
+ }catch(error){
+  avmOpenModal('<div class="avito-section-heading avd-heading"><div><h2>Сверка данных</h2><p>Не удалось получить фактические данные.</p></div><button onclick="avmCloseModal()">Закрыть</button></div><article class="avd-result fail"><p>'+esc(error.message||String(error))+'</p></article>');
+  $('modal').classList.add('avd-modal');
+ }finally{if(btn){btn.disabled=false;btn.textContent='Сверка данных';}}
+}
 async function runAvitoApiDiagnostics(){
  const btn=$('avitoDiagnosticsBtn');if(btn)btn.disabled=true;
  const original=btn?btn.textContent:'';if(btn)btn.textContent='Проверяем доступы…';
@@ -1265,9 +1314,9 @@ async function runAvitoApiDiagnostics(){
   $('modal').classList.add('avd-modal');
  }finally{if(btn){btn.disabled=false;btn.textContent=original||'Проверить остальные API';}}
 }
-async function loadAvito(){if(!profile)return;$('avitoAccounts').innerHTML='<p class="muted">Загружаем аккаунты…</p>';try{avitoData=await ydbCall({op:'avito_all'});renderAvito()}catch(e){$('avitoAccounts').innerHTML='<p class="muted">Не удалось загрузить Авито-Трек: '+esc(e.message||e)+'</p>';setAvitoLeaderControls(isAdmin())}}
+async function loadAvito(){if(!profile)return {ok:false,error:'Нет активного профиля'};$('avitoAccounts').innerHTML='<p class="muted">Загружаем аккаунты…</p>';try{avitoData=await ydbCall({op:'avito_all'});renderAvito();return {ok:true,calls_count:Array.isArray(avitoData.calls)?avitoData.calls.length:0,assigned_count:(avitoData.calls||[]).filter(call=>!!call.owner_id).length,unassigned_count:(avitoData.calls||[]).filter(call=>!call.owner_id).length}}catch(e){$('avitoAccounts').innerHTML='<p class="muted">Не удалось загрузить Авито-Трек: '+esc(e.message||e)+'</p>';setAvitoLeaderControls(isAdmin());return {ok:false,error:e.message||String(e)}}}
 function setAvitoLeaderControls(leader){
- for(const id of ['avitoCheckBtn','avitoDiagnosticsBtn','avitoSyncBtn','avitoFullSyncBtn','avitoCallsClearBtn']){const el=$(id);if(el)el.classList.toggle('hidden',!leader)}
+ for(const id of ['avitoCheckBtn','avitoDiagnosticsBtn','avitoSyncBtn','avitoFullSyncBtn','avitoDataAuditBtn','avitoCallsClearBtn']){const el=$(id);if(el)el.classList.toggle('hidden',!leader)}
  const mapSection=$('avitoEmployeeMappingSection'),historySection=document.querySelector('.avito-history-tools');
  if(mapSection)mapSection.classList.toggle('hidden',!leader);
  if(historySection)historySection.classList.toggle('hidden',!leader);
