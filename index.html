@@ -2707,4 +2707,91 @@ async function sendAvitoMessengerBulk(){
  }catch(e){alert(e.message||e)}
 }
 </script>
+
+<style id="legendiz-avito-simple-premium-v3">
+/* Avito Track — simplify the workflow without changing its data/actions */
+#tab-avito .avito-page{gap:14px}
+#tab-avito .avito-hero{padding:21px 24px;border-radius:16px;box-shadow:none;background:linear-gradient(115deg,#171c21,#29343a 70%,#34433e)}
+#tab-avito .avito-hero h1{font-size:clamp(23px,2.4vw,30px)}
+#tab-avito .avito-hero p{font-size:13px;max-width:510px}
+#tab-avito .avito-hero-actions{gap:7px}
+#tab-avito .avito-hero-actions button{min-height:38px;padding:8px 12px;font-size:12px}
+#tab-avito .avito-section,#tab-avito .avito-stats .stat{box-shadow:0 2px 10px rgba(0,0,0,.07)!important}
+#tab-avito .avito-section{padding:17px;border-radius:14px}
+#tab-avito .avito-section-heading{margin-bottom:12px}
+#tab-avito .avito-section-heading h2{font-size:17px}
+#tab-avito .avito-section-heading p{font-size:12px;line-height:1.45}
+#tab-avito .avito-stats{gap:9px}
+#tab-avito .avito-stats .stat{min-height:82px;padding:13px 15px;border-radius:12px}
+#tab-avito .avito-stats .stat span{font-size:11px}
+#tab-avito .avito-stats .stat strong{font-size:25px;margin-top:5px}
+#tab-avito .avito-filters{padding:10px;gap:8px;border-radius:10px}
+#tab-avito .avito-filters label{font-size:11px;margin:0}
+#tab-avito .avito-filters input,#tab-avito .avito-filters select{min-height:39px;font-size:12px;padding:8px 10px}
+#tab-avito .avito-section button{border-radius:8px;font-size:12px}
+#tab-avito .avito-section button.primary{font-weight:700}
+#tab-avito .avm-summary{gap:8px}
+#tab-avito .avm-stat{padding:11px 13px;border-radius:10px}
+#tab-avito .avm-stat span{font-size:11px}
+#tab-avito .avm-stat strong{font-size:22px}
+#tab-avito .avm-actions{gap:7px;margin-top:10px}
+#tab-avito .avm-actions button{min-height:38px;padding:8px 12px}
+#tab-avito .avito-calls-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:10px;background:#f6f4f1;border:1px solid #e8e3dc;border-radius:10px}
+#tab-avito .avito-calls-filters select,#tab-avito .avito-calls-filters input{min-height:38px;max-width:none;flex:1 1 155px;width:auto;font-size:12px;padding:8px 10px}
+#tab-avito .avito-calls-filters button{min-height:38px}
+#tab-avito .avito-calls-scroll{overflow:auto;border:1px solid #e9e4dd;border-radius:10px}
+#tab-avito .avito-window-table{min-width:690px}
+#tab-avito .avito-window-table th{padding:10px;font-size:10px}
+#tab-avito .avito-window-table td{padding:11px 10px;font-size:12px}
+#tab-avito .avito-calls-modal-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:10px}
+#tab-avito .avito-account-list{gap:8px}
+#tab-avito .avito-account{padding:12px;border-radius:10px}
+#tab-avito .avito-foldout{border:1px solid #363e46;border-radius:12px;background:#242a30;overflow:hidden}
+#tab-avito .avito-foldout>summary{display:flex;align-items:center;gap:10px;padding:13px 15px;cursor:pointer;list-style:none;color:#e8e5df;font-size:13px;font-weight:750}
+#tab-avito .avito-foldout>summary::-webkit-details-marker{display:none}
+#tab-avito .avito-foldout>summary:before{content:"＋";display:grid;place-items:center;width:22px;height:22px;border-radius:7px;background:#343c43;color:#d4b28e}
+#tab-avito .avito-foldout[open]>summary:before{content:"−"}
+#tab-avito .avito-foldout>summary small{margin-left:auto;color:#9da7af;font-size:10px;font-weight:500}
+#tab-avito .avito-foldout-body{padding:0 13px 13px}
+#tab-avito .avito-foldout-body>.avito-section{margin:0;padding:13px;border:0;border-top:1px solid #363e46;border-radius:0;box-shadow:none!important}
+#tab-avito #avitoPersonalIdentitySection .avito-filters{grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+#tab-avito #avitoPersonalIdentitySection .avito-filters .wide{grid-column:1/-1}
+#tab-avito #avitoPersonalIdentitySection .avito-filters button{align-self:end;min-height:39px}
+#tab-avito #avitoPersonalIdentitySection>p{font-size:11px;margin:8px 2px 0}
+#tab-avito .avito-account-actions{gap:7px}
+#tab-avito .avito-history-tools .avito-filters{grid-template-columns:1fr 1fr auto;align-items:end}
+#tab-avito .avito-history-tools .avito-filters label{display:block}
+#tab-avito .avito-history-tools #avitoHistoryBtn{min-height:39px}
+@media(max-width:700px){
+ #tab-avito .avito-hero{padding:17px}
+ #tab-avito .avito-hero-actions{width:100%}
+ #tab-avito .avito-hero-actions button{flex:1 1 auto}
+ #tab-avito .avito-section{padding:13px}
+ #tab-avito #avitoPersonalIdentitySection .avito-filters{grid-template-columns:1fr}
+ #tab-avito #avitoPersonalIdentitySection .avito-filters .wide{grid-column:auto}
+ #tab-avito .avito-history-tools .avito-filters{grid-template-columns:1fr}
+ #tab-avito .avito-calls-filters>*{flex:1 1 100%;width:100%}
+ #tab-avito .avito-calls-modal-foot{display:grid}
+}
+</style>
+<script id="legendiz-avito-simple-premium-v3-js">
+(function(){
+ const root=document.getElementById('tab-avito');if(!root)return;
+ function fold(id,title,hint){
+  const section=document.getElementById(id);if(!section||section.dataset.folded==='1')return;
+  const details=document.createElement('details');details.className='avito-foldout';details.dataset.foldId=id;
+  const summary=document.createElement('summary');summary.append(document.createTextNode(title));
+  const small=document.createElement('small');small.textContent=hint;summary.appendChild(small);
+  const body=document.createElement('div');body.className='avito-foldout-body';
+  section.parentNode.insertBefore(details,section);body.appendChild(section);details.append(summary,body);section.dataset.folded='1';
+ }
+ function init(){
+  fold('avitoHistoryTools','История звонков','Первичная загрузка прошлых периодов');
+  fold('avitoEmployeeMappingSection','Сопоставление сотрудников Avito','Настройка распределения звонков');
+  fold('avitoAccountDirectMappingSection','Привязка аккаунтов Avito','Настройка источников переписок');
+  fold('avitoAccounts','Служебные записи','Вспомогательные данные CRM');
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script>
 </body></html>
