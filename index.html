@@ -1238,16 +1238,19 @@ let avitoSellerAccounts = [];
 let avitoAccountProfiles = [];
 async function loadAvitoAccountMappings(){
  const btn=$('avitoAccountMapLoadBtn'),host=$('avitoAccountMappingList'),status=$('avitoAccountMapStatus');
+ let apiBuild='не проверена';
  if(btn){btn.disabled=true;btn.textContent='Загружаем…';}
- if(host)host.innerHTML='<p class="muted">Получаем аккаунты из доступных переписок Avito…</p>';
+ if(host)host.innerHTML='<p class="muted">Проверяем версию API и получаем аккаунты из переписок Avito…</p>';
  try{
+  const health=await apiCall({op:'health'});
+  apiBuild=String(health?.build||'версия не возвращена');
   const result=await ydbCall({op:'avito_messenger_account_map_get'});
   avitoSellerAccounts=result.accounts||[];avitoAccountProfiles=result.profiles||[];
   renderAvitoAccountMappings();
-  if(status)status.textContent='Отдельный список seller_user_id (не employeeId). Проверено чатов: '+Number(result.scanned_chats||0)+'. Без seller_user_id: '+Number(result.unidentified_chats||0)+'. Найдено аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+(result.scan_limit_reached?' · Достигнут лимит Avito API: до 1 100 чатов за один просмотр.':'');
+  if(status)status.textContent='API: '+apiBuild+' · Проверено чатов: '+Number(result.scanned_chats||0)+'. Без seller_user_id: '+Number(result.unidentified_chats||0)+'. Найдено аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+(result.scan_limit_reached?' · Достигнут лимит Avito API: до 1 100 чатов за один просмотр.':'');
   const warning=$('avitoAccountMapWarning');if(warning)warning.textContent=result.warning||'Проверяйте принадлежность аккаунта перед назначением.';
   const save=$('avitoAccountMapSaveBtn');if(save)save.disabled=!avitoSellerAccounts.length;
- }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить аккаунты: '+esc(error.message||error)+'</p>';}
+ }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить аккаунты: '+esc(error.message||error)+'<br><small>Версия API: '+esc(apiBuild)+'</small></p>';}
  finally{if(btn){btn.disabled=false;btn.textContent='Обновить аккаунты';}}
 }
 function renderAvitoAccountMappings(){
