@@ -2896,7 +2896,7 @@ async function avitoApiDiagnostics(sql, profile) {
   const sampleEmployeeId = employees.map(e => String(e?.employeeId ?? e?.employee_id ?? e?.id ?? "")).find(id => /^\d+$/.test(id) && id !== "0");
   if (categoryId && sampleEmployeeId) {
     const employeeItems = await request("employee_items", "Проверка объявлений по сотруднику (первая страница)", "/listItemsByEmployeeIdV1", "POST",
-      { employeeId: Number(sampleEmployeeId), categoryId });
+      { employeeId: Number(sampleEmployeeId), categoryId }, employeeHeaders);
     const data = employeeItems.data || {};
     const itemIds = Array.isArray(data.items) ? data.items : [];
     const hasNext = data.hasNext === true;
