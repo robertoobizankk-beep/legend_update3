@@ -2870,7 +2870,7 @@ async function avitoApiDiagnostics(sql, profile) {
     const last = Date.parse(callState.last_calltracking_request_at || ""), wait = Number.isFinite(last) ? Math.max(0, 12500 - (Date.now() - last)) : 0;
     if (wait) await new Promise(resolve => setTimeout(resolve, wait));
     const ct = await request("calltracking_calls_sample", "Примеры звонков CallTracking за 7 дней", "/calltracking/v1/getCalls/", "POST", { dateTimeFrom: callDateFrom, dateTimeTo: now.toISOString(), limit: 100, offset: 0 });
-    await putDoc(sql, "avito_view_state", "corporate_calltracking", { ...callState, id: "corporate_calltracking", last_calltracking_request_at: new Date().toISOString() });
+    // Диагностика не обновляет служебные отметки синхронизации в CRM.
     const rawCalls = ct.data?.calls || ct.data?.result?.calls || (Array.isArray(ct.data) ? ct.data : []), calls = Array.isArray(rawCalls) ? rawCalls : [];
     const callSample = calls[0] || null;
     diagnosticShapes.calltracking = {
