@@ -2565,6 +2565,7 @@ async function avitoEmployeesGet(sql, profile) {
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const profiles = await getCollection(sql, "profiles");
   let mapping = { ...(state.employee_profile_map || {}) };
+  const manuallyUnknownIds = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
   // Неизвестные ID намеренно не добавляем в список сотрудников: для них отдельный экран.
   const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role));
   const byEmail = new Map();
@@ -2598,7 +2599,7 @@ async function avitoEmployeesGet(sql, profile) {
   let autoMappedEmail = 0, autoMappedName = 0, autoMappedStatsAliases = 0;
   for (const employee of employees) {
     const id = String(employee.employee_id);
-    if (mapping[id]) continue;
+    if (mapping[id] || manuallyUnknownIds.has(id)) continue;
     const emailMatch = employee.email ? byEmail.get(employee.email.trim().toLowerCase()) : "";
     const nameMatch = exactProfileByName(employee.name);
     if (emailMatch) { mapping[id] = String(emailMatch); autoMappedEmail++; }
@@ -2610,7 +2611,7 @@ async function avitoEmployeesGet(sql, profile) {
   const aliasProfiles = new Map();
   for (const call of existingCalls) {
     const statsId = String(call.avito_stats_employee_id || "").trim();
-    if (!/^\d+$/.test(statsId) || statsId === "0" || mapping[statsId]) continue;
+    if (!/^\d+$/.test(statsId) || statsId === "0" || mapping[statsId] || manuallyUnknownIds.has(statsId)) continue;
     const phoneMatch = avitoEmployeeIdBySellerPhone({ ...state, avito_employees: employees }, call.seller_phone || "");
     const profileId = phoneMatch.employee_id ? String(mapping[phoneMatch.employee_id] || "") : "";
     if (!profileId) continue;
@@ -2621,7 +2622,6 @@ async function avitoEmployeesGet(sql, profile) {
     if (profileIds.size === 1) { mapping[statsId] = [...profileIds][0]; autoMappedStatsAliases++; }
   }
   const knownEmployeeIds = new Set(employees.map(employee => String(employee.employee_id)));
-  const manuallyUnknownIds = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
   const remainingUnknownIds = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
     .filter(id => /^\d+$/.test(id) && id !== "0" && (manuallyUnknownIds.has(id) || (!knownEmployeeIds.has(id) && !mapping[id])));
   const nextState = {
