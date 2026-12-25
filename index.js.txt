@@ -3826,7 +3826,9 @@ async function avitoMessengerAccountMapGet(sql, profile) {
   const state = await avitoMessengerState(sql);
   const counts = new Map();
   let scannedChats = 0, unidentifiedChats = 0, offset = 0, scanLimitReached = false;
-  const pageSize = 100, maxChats = 10000;
+  // Avito Messenger v2 ограничивает offset значением 1000 включительно.
+  // При limit=100 это даёт страницы offset 0..1000 (до 1100 чатов).
+  const pageSize = 100, maxChats = 1100;
   while (offset < maxChats) {
     const data = await avitoMessengerRequest(auth,
       "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=" + pageSize + "&offset=" + offset);
