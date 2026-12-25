@@ -2755,48 +2755,10 @@ async function avitoEmployeeMapSave(sql, profile, input) {
     ...state, id: stateId, employee_profile_map: mapping,
     employee_profile_map_updated_at: new Date().toISOString()
   });
-  const calls = await getCollection(sql, "avito_calls");
-  let reassigned = 0, remaining = 0;
   const mappingState = { ...state, employee_profile_map: mapping };
-  for (const call of calls) {
-    const evidence = avitoCallEmployeeEvidence(call, mappingState);
-    const targetIds = [...new Set(evidence.ids.map(id => String(mapping[id] || "")).filter(Boolean))];
-    const source = String(call.assignment_source || "");
-    const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict", "avito_employee_mapping_removed"].includes(source);
-    if (isManual) continue;
-    if (targetIds.length !== 1) {
-      // Remove stale automatic owners when a mapping is cleared. Never touch
-      // manual assignments: those were skipped above via isManual.
-      if (call.owner_id && targetIds.length === 0 &&
-          ["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(source)) {
-        if (reassigned >= 2000) { remaining++; continue; }
-        await putDoc(sql, "avito_calls", call.id, {
-          ...call, owner_id: null, unassigned: true,
-          assignment_source: "avito_employee_mapping_removed",
-          assignment_confidence: "unresolved",
-          avito_employee_evidence: evidence.ids,
-          updated_at: new Date().toISOString()
-        });
-        reassigned++;
-      } else if (targetIds.length > 1 && call.owner_id) {
-        if (reassigned >= 2000) { remaining++; continue; }
-        await putDoc(sql, "avito_calls", call.id, { ...call, owner_id: null, unassigned: true, assignment_source: "avito_employee_identity_conflict", assignment_confidence: "conflict", avito_employee_evidence: evidence.ids, updated_at: new Date().toISOString() });
-        reassigned++;
-      }
-      continue;
-    }
-    const targetId = targetIds[0];
-    if (call.owner_id === targetId && !call.unassigned) continue;
-    if (reassigned >= 2000) { remaining++; continue; }
-    await putDoc(sql, "avito_calls", call.id, {
-      ...call, owner_id: targetId, unassigned: false,
-      avito_employee_evidence: evidence.ids,
-      assignment_source: evidence.phoneMatch.employee_id && mapping[evidence.phoneMatch.employee_id] === targetId ? "calltracking_seller_phone" : "avito_employee_mapping",
-      assignment_confidence: evidence.phoneMatch.employee_id && mapping[evidence.phoneMatch.employee_id] === targetId ? "seller_phone" : "employee_account",
-      updated_at: new Date().toISOString()
-    });
-    reassigned++;
-  }
+  const distribution = await avitoReconcileCallOwners(sql, mappingState, 2000);
+  const reassigned = distribution.reassigned;
+  const remaining = distribution.remaining;
   await addRecord(sql, "audit_log", {
     entity_type: "avito_employee_mapping", entity_id: stateId, action: "save",
     actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
@@ -3077,53 +3039,11 @@ async function avitoEmployeeAssign(sql, profile, input) {
     employee_profile_map_updated_at: now
   });
 
-  let reassigned = 0, remaining = 0, preservedManual = 0, conflicts = 0;
-  const calls = await getCollection(sql, "avito_calls");
-  for (const call of calls) {
-    const evidence = avitoCallEmployeeEvidence(call, state);
-    if (!evidence.ids.includes(employeeId)) continue;
-    const source = String(call.assignment_source || "");
-    const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict", "avito_employee_mapping_removed"].includes(source);
-    if (isManual) { preservedManual++; continue; }
-    const mappedOwners = [...new Set(evidence.ids.map(id => String(mapping[id] || "")).filter(Boolean))];
-    // If two independent Avito identities point to different CRM users, do not guess.
-    if (profileId && (mappedOwners.length > 1 || (mappedOwners.length === 1 && mappedOwners[0] !== profileId))) {
-      conflicts++;
-      if (reassigned >= 2000) { remaining++; continue; }
-      await putDoc(sql, "avito_calls", call.id, {
-        ...call, owner_id: null, unassigned: true,
-        assignment_source: "avito_employee_identity_conflict",
-        assignment_confidence: "conflict",
-        avito_employee_evidence: evidence.ids,
-        updated_at: now
-      });
-      reassigned++;
-      continue;
-    }
-    if (!profileId) {
-      if (call.owner_id && ["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(source)) {
-        if (reassigned >= 2000) { remaining++; continue; }
-        await putDoc(sql, "avito_calls", call.id, {
-          ...call, owner_id: null, unassigned: true,
-          assignment_source: "avito_employee_mapping_removed",
-          assignment_confidence: "unresolved", updated_at: now
-        });
-        reassigned++;
-      }
-      continue;
-    }
-    if (String(call.owner_id || "") === profileId && !call.unassigned) continue;
-    if (reassigned >= 2000) { remaining++; continue; }
-    await putDoc(sql, "avito_calls", call.id, {
-      ...call, owner_id: profileId, unassigned: false,
-      assignment_source: "avito_employee_mapping",
-      assignment_confidence: "employee_account",
-      avito_employee_id: call.avito_employee_id || employeeId,
-      avito_employee_evidence: evidence.ids,
-      updated_at: now
-    });
-    reassigned++;
-  }
+  const distribution = await avitoReconcileCallOwners(sql, { ...state, employee_profile_map: mapping }, 2000);
+  const reassigned = distribution.reassigned;
+  const remaining = distribution.remaining;
+  const preservedManual = distribution.preserved_manual;
+  const conflicts = distribution.conflicts;
   await addRecord(sql, "audit_log", {
     entity_type: "avito_employee_mapping", entity_id: employeeId,
     action: profileId ? "assign" : "unassign", actor_id: profile.id,
@@ -3136,6 +3056,8 @@ async function avitoEmployeeAssign(sql, profile, input) {
     ok: true, employee_id: employeeId, profile_id: profileId || null,
     reassigned_count: reassigned, remaining_count: remaining,
     preserved_manual_count: preservedManual,
+    unresolved_count: distribution.unresolved,
+    conflict_count: conflicts,
     message: profileId
       ? "Аккаунт Avito закреплён за сотрудником CRM. Новые звонки будут автоматически назначаться ему."
       : "Назначение аккаунта Avito снято. Звонки без другого назначения останутся нераспределёнными."
