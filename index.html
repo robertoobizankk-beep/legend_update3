@@ -1450,9 +1450,17 @@ async function saveMyAvitoIdentity(){
 }
 async function loadAvito(){if(!profile)return {ok:false,error:'Нет активного профиля'};$('avitoAccounts').innerHTML='<p class="muted">Загружаем аккаунты…</p>';try{avitoData=await ydbCall({op:'avito_all'});renderAvito();return {ok:true,calls_count:Array.isArray(avitoData.calls)?avitoData.calls.length:0,assigned_count:(avitoData.calls||[]).filter(call=>!!call.owner_id).length,unassigned_count:(avitoData.calls||[]).filter(call=>!call.owner_id).length}}catch(e){$('avitoAccounts').innerHTML='<p class="muted">Не удалось загрузить Авито-Трек: '+esc(e.message||e)+'</p>';setAvitoLeaderControls(isAdmin());return {ok:false,error:e.message||String(e)}}}
 function setAvitoLeaderControls(leader){
- for(const id of ['avitoCheckBtn','avitoDiagnosticsBtn','avitoSyncBtn','avitoFullSyncBtn','avitoDataAuditBtn','avitoCallsClearBtn']){const el=$(id);if(el)el.classList.toggle('hidden',!leader)}
+ for(const id of ['avitoCheckBtn','avitoDiagnosticsBtn','avitoSyncBtn','avitoFullSyncBtn','avitoDataAuditBtn','avitoCallsClearBtn']){
+  const el=$(id);if(el)el.classList.toggle('hidden',!leader)
+ }
+ /* Hide the complete foldout, including its summary heading, from managers and agents. */
  const adminOnly=['avitoEmployeeMappingSection','avitoHistoryTools','avitoAccountDirectMappingSection','avitoAccountServiceSection'];
- for(const id of adminOnly){const el=$(id);if(el)el.classList.toggle('hidden',!leader)}
+ for(const id of adminOnly){
+  const el=$(id);if(!el)continue;
+  const wrapper=el.closest('details.avito-foldout')||el;
+  wrapper.classList.toggle('hidden',!leader);
+  el.classList.toggle('hidden',!leader);
+ }
  const technical=document.querySelector('#tab-avito .avito-technical-details');
  if(technical)technical.classList.toggle('hidden',!leader);
 }
@@ -2797,51 +2805,70 @@ async function sendAvitoMessengerBulk(){
 </script>
 
 <style id="legendiz-avito-dark-gold-v4">
-/* Strict dark graphite + muted gold palette; no white surfaces */
+/* Avito Track follows the main CRM: near-black graphite, restrained gold accents */
+#tab-avito{background:#090a0c!important;color:#eceff2!important}
+#tab-avito .avito-page{background:transparent!important;color:#eceff2!important}
 #tab-avito .avito-section,#tab-avito .avito-stats .stat,#tab-avito .avito-account,
 #tab-avito .avito-foldout,#tab-avito .avito-foldout-body,
 #tab-avito .avito-section .avito-filters,#tab-avito .avito-calls-filters,
-#tab-avito .avito-calls-scroll{
- background:#211f1c!important;color:#e8dfd0!important;border-color:#514332!important;
- box-shadow:0 5px 18px rgba(0,0,0,.18)!important
+#tab-avito .avito-calls-scroll,#tab-avito .avm-stat{
+ background:#111316!important;color:#e8ebee!important;border:1px solid #292d32!important;
+ box-shadow:0 4px 16px rgba(0,0,0,.24)!important
 }
 #tab-avito .avito-section h2,#tab-avito .avito-section h3,#tab-avito .avito-account strong,
 #tab-avito .avito-stats .stat strong,#tab-avito .avito-table,#tab-avito .avito-table td,
-#tab-avito .avito-foldout>summary{color:#eadfc9!important}
+#tab-avito .avito-foldout>summary{color:#e8ebee!important}
 #tab-avito .avito-section p,#tab-avito .avito-section .muted,#tab-avito .avito-account .muted,
 #tab-avito .avito-stats .stat span,#tab-avito .avito-foldout>summary small,
-#tab-avito .avito-calls-modal-foot{color:#b4a58d!important}
+#tab-avito .avito-calls-modal-foot,#tab-avito .avm-stat span{color:#969da5!important}
 #tab-avito .avito-section input,#tab-avito .avito-section select,#tab-avito .avito-section textarea,
-#tab-avito .avito-calls-filters input,#tab-avito .avito-calls-filters select{
- background:#171614!important;color:#eee4d3!important;border:1px solid #625039!important;
+#tab-avito .avito-calls-filters input,#tab-avito .avito-calls-filters select,
+#tab-avito .avm-compose textarea,#tab-avito .avm-toolbar select{
+ background:#0b0d0f!important;color:#eceff2!important;border:1px solid #30353b!important;
  color-scheme:dark
 }
-#tab-avito .avito-section input::placeholder,#tab-avito .avito-calls-filters input::placeholder{color:#8f816c!important}
-#tab-avito .avito-table th{background:#302a22!important;color:#c9ae7b!important;border-color:#514332!important}
-#tab-avito .avito-table td{background:#211f1c!important;border-color:#40372b!important}
-#tab-avito .avito-table .avito-call-missed td{background:#30201d!important}
-#tab-avito .avito-table .avito-call-answered td{background:#202820!important}
-#tab-avito .avito-call-status.missed{background:#482a25!important;color:#f0a08d!important}
-#tab-avito .avito-call-status.answered{background:#26382a!important;color:#a8d1a5!important}
-#tab-avito .avito-foldout{border-color:#57472f!important}
-#tab-avito .avito-foldout>summary:before{background:#403525!important;color:#d9b66f!important}
+#tab-avito .avito-section input::placeholder,#tab-avito .avito-calls-filters input::placeholder,
+#tab-avito .avm-compose textarea::placeholder{color:#707780!important}
+#tab-avito .avito-table{background:#111316!important}
+#tab-avito .avito-table th{background:#191c20!important;color:#c2a064!important;border-color:#292d32!important}
+#tab-avito .avito-table td{background:#111316!important;border-color:#252a2f!important}
+#tab-avito .avito-table .avito-call-missed td{background:#251716!important}
+#tab-avito .avito-table .avito-call-answered td{background:#151e18!important}
+#tab-avito .avito-call-status.missed{background:#482321!important;color:#f0b7ae!important}
+#tab-avito .avito-call-status.answered{background:#1c3023!important;color:#b9d8c0!important}
+#tab-avito .avito-foldout{border-color:#292d32!important}
+#tab-avito .avito-foldout>summary:before{background:#1c2024!important;color:#c2a064!important}
 #tab-avito .avito-section button:not(.primary):not(.danger),
-#tab-avito .avito-calls-filters button{background:#383025!important;color:#e4d1aa!important;border:1px solid #6b5738!important}
-#tab-avito .avito-section button.primary{background:#a9854c!important;color:#17130d!important;border-color:#a9854c!important}
-#tab-avito .avito-hero{background:linear-gradient(115deg,#171614 0%,#28231b 68%,#3b3020 100%)!important;border:1px solid #59472c}
-#tab-avito .avito-eyebrow{color:#d0ad69!important}
-#tab-avito .avito-hero-actions .avito-btn-primary{background:#b08b50!important;color:#17130d!important}
-#tab-avito .avito-technical-details{background:#211f1c!important;border-color:#514332!important;color:#b4a58d!important}
-#tab-avito .avito-technical-details summary{color:#d9bd83!important}
-#tab-avito .avito-notice{background:#30271b!important;color:#dfc99e!important;border-color:#665333!important}
-#tab-avito .avito-calls-scroll{overflow:auto}
-#tab-avito .avito-calls-total{color:#d8bd83!important}
-#tab-avito .avm-stat{background:#29241d!important;border-color:#55452e!important}
-#tab-avito .avm-stat span{color:#b7a789!important}
-#tab-avito .avm-stat strong{color:#e8d8b8!important}
-#tab-avito .avm-actions button{background:#383025!important;color:#e4d1aa!important;border-color:#6b5738!important}
-#tab-avito .avm-actions button.primary{background:#a9854c!important;color:#17130d!important}
-@media(max-width:700px){#tab-avito .avito-section{background:#211f1c!important}}
+#tab-avito .avito-calls-filters button,#tab-avito .avm-actions button{
+ background:#191c20!important;color:#d8dce0!important;border:1px solid #343a40!important
+}
+#tab-avito .avito-section button:not(.primary):not(.danger):hover,
+#tab-avito .avito-calls-filters button:hover,#tab-avito .avm-actions button:hover{
+ background:#23272c!important;color:#fff!important;border-color:#555d65!important
+}
+#tab-avito .avito-section button.primary,#tab-avito .avm-actions button.primary,
+#tab-avito .avm-compose-actions button.primary{
+ background:#b49358!important;color:#11100d!important;border:1px solid #b49358!important
+}
+#tab-avito .avito-hero{
+ background:linear-gradient(115deg,#101215 0%,#171a1e 100%)!important;
+ border:1px solid #292d32!important;color:#eceff2!important
+}
+#tab-avito .avito-hero h1,#tab-avito .avito-hero p{color:#eceff2!important}
+#tab-avito .avito-eyebrow{color:#c2a064!important}
+#tab-avito .avito-hero-actions .avito-btn-primary{background:#b49358!important;color:#11100d!important}
+#tab-avito .avito-technical-details{background:#111316!important;border-color:#292d32!important;color:#969da5!important}
+#tab-avito .avito-technical-details summary{color:#c2a064!important}
+#tab-avito .avito-notice{background:#171a1e!important;color:#d5d9de!important;border-color:#343a40!important}
+#tab-avito .avito-calls-total{color:#c2a064!important}
+#tab-avito .avm-stat strong{color:#e8ebee!important}
+#tab-avito .avm-actions button.primary{background:#b49358!important;color:#11100d!important}
+#tab-avito .avm-messages{background:#0b0d0f!important}
+#tab-avito .avm-message{background:#15181c!important;color:#e8ebee!important;border-color:#292d32!important}
+#tab-avito .avm-message.mine{background:#1b211b!important;border-color:#39483a!important}
+#tab-avito .avm-chat-row{background:#111316!important;color:#e8ebee!important;border-color:#292d32!important}
+#tab-avito .avm-chat-row.active{border-color:#8f7548!important}
+@media(max-width:700px){#tab-avito .avito-section{background:#111316!important}}
 </style>
 
 <style id="legendiz-global-dark-gold-v1">
