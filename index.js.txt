@@ -2647,7 +2647,10 @@ async function avitoEmployeeMapSave(sql, profile, input) {
   const rows = Array.isArray(input.mappings) ? input.mappings : [];
   const mapping = { ...(state.employee_profile_map || {}) };
   // Пересохраняем штатных сотрудников, но не удаляем отдельно назначенные неизвестные ID.
-  for (const employee of roster) delete mapping[String(employee.employee_id)];
+  for (const employee of roster) {
+    const employeeId = String(employee.employee_id);
+    if (!manuallyUnknownIds.has(employeeId)) delete mapping[employeeId];
+  }
   const usedProfiles = new Set(Object.values(mapping).map(String).filter(Boolean));
   for (const row of rows) {
     const employeeId = String(row?.employee_id || "");
