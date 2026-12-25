@@ -3811,6 +3811,71 @@ async function avitoMessengerSaveTemplates(sql, profile, input) {
 }
 
 
+
+async function avitoMessengerAccountMapGet(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Настраивать аккаунты Avito может только руководитель или БОСС.", 403);
+  const state = await avitoMessengerState(sql);
+  const listed = await avitoMessengerListChats(sql, profile, { limit: 100, offset: 0 });
+  const counts = new Map();
+  for (const chat of (listed.chats || [])) {
+    const id = String(chat.seller_user_id || "").trim();
+    if (!/^\\d+$/.test(id) || id === "0") continue;
+    if (!counts.has(id)) counts.set(id, { seller_user_id: id, chats_count: 0, sample_item_ids: new Set() });
+    const row = counts.get(id);
+    row.chats_count++;
+    if (chat.item_id) row.sample_item_ids.add(String(chat.item_id));
+  }
+  const profiles = await getCollection(sql, "profiles");
+  const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role))
+    .map(p => ({ id: String(p.id), name: String(p.full_name || p.email || p.id), role: String(p.role) }));
+  const mapping = state.messenger_seller_profile_map || {};
+  return {
+    ok: true,
+    scanned_chats: (listed.chats || []).length,
+    accounts: [...counts.values()].map(row => ({
+      seller_user_id: row.seller_user_id,
+      chats_count: row.chats_count,
+      sample_item_ids: [...row.sample_item_ids].slice(0, 5),
+      profile_id: String(mapping[row.seller_user_id] || "")
+    })).sort((a,b) => b.chats_count-a.chats_count),
+    profiles: activeProfiles,
+    mapped_count: Object.values(mapping).filter(Boolean).length,
+    warning: "seller_user_id — идентификатор аккаунта/продавца из контекста чата. Он не всегда является личным ID сотрудника Avito. Назначайте его только после проверки в кабинете Avito Pro."
+  };
+}
+
+async function avitoMessengerAccountMapSave(sql, profile, input) {
+  if (!isLeader(profile)) throw httpError("Настраивать аккаунты Avito может только руководитель или БОСС.", 403);
+  const rows = Array.isArray(input.mappings) ? input.mappings : [];
+  if (!rows.length) throw httpError("Нет изменений для сохранения.", 400);
+  const profiles = await getCollection(sql, "profiles");
+  const activeIds = new Set(profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role)).map(p => String(p.id)));
+  const state = await avitoMessengerState(sql);
+  const mapping = { ...(state.messenger_seller_profile_map || {}) };
+  const changed = [];
+  for (const row of rows.slice(0, 200)) {
+    const sellerId = String(row?.seller_user_id || "").trim();
+    const profileId = String(row?.profile_id || "").trim();
+    if (!/^\\d+$/.test(sellerId) || sellerId === "0") throw httpError("Некорректный Avito account ID.", 400);
+    if (profileId && !activeIds.has(profileId)) throw httpError("Выбранный профиль CRM не существует или неактивен.", 400);
+    if (profileId) mapping[sellerId] = profileId;
+    else delete mapping[sellerId];
+    changed.push(sellerId);
+  }
+  await putDoc(sql, "avito_view_state", "corporate_calltracking", {
+    ...state, id: "corporate_calltracking", messenger_seller_profile_map: mapping,
+    messenger_seller_profile_map_updated_at: new Date().toISOString(),
+    messenger_seller_profile_map_updated_by: String(profile.id)
+  });
+  await addRecord(sql, "audit_log", {
+    entity_type: "avito_messenger_account_map", entity_id: "corporate_calltracking", action: "update",
+    actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
+    details: "Обновлены прямые привязки Avito seller account ID к профилям CRM. Изменено ID: " + changed.length + "."
+  });
+  return { ok: true, changed_count: changed.length, mapped_count: Object.values(mapping).filter(Boolean).length,
+    message: "Привязки аккаунтов Avito сохранены. Новые обращения будут учитывать эти назначения при следующем обновлении списка чатов." };
+}
+
 async function avitoMessengerAssignChat(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("Назначать переписки может только БОСС и руководитель.", 403);
   const chatId = String(input.chat_id || "");
@@ -3949,7 +4014,7 @@ export async function handler(event) {
 
     const profile = await requireProfile(sql, user);
     if (input.op === "me") return response(200, { user: { id: user.id, email: profile.email }, profile: profileView(profile) }, event);
-    if (input.op === "avito_messenger_chats") return response(200, await avitoMessengerListChats(sql, profile, input), event);
+    if (input.op === "avito_messenger_account_map_get") return response(200, await avitoMessengerAccountMapGet(sql, profile), event);\n    if (input.op === "avito_messenger_account_map_save") return response(200, await avitoMessengerAccountMapSave(sql, profile, input), event);\n    if (input.op === "avito_messenger_chats") return response(200, await avitoMessengerListChats(sql, profile, input), event);
     if (input.op === "avito_messenger_messages") return response(200, await avitoMessengerGetMessages(sql, profile, input), event);
     if (input.op === "avito_messenger_send") return response(200, await avitoMessengerSendMessage(sql, profile, input), event);
      if (input.op === "avito_messenger_sync_messages") return response(200, await avitoMessengerSyncMessages(sql, profile, input), event);
