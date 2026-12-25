@@ -3834,6 +3834,9 @@ async function avitoMessengerAccountMapGet(sql, profile) {
   const auth = await avitoMessengerCredentials(profile);
   const state = await avitoMessengerState(sql);
   const counts = new Map();
+  // Сопоставляем seller_user_id не с employeeId напрямую, а через объявления,
+  // владельцы которых уже подтверждены CRM (ручная карта / синхронизация / звонки).
+  const listingOwners = await avitoMessengerOwnerMap(sql, state);
   let scannedChats = 0, unidentifiedChats = 0, offset = 0, scanLimitReached = false;
   // Avito Messenger v2 ограничивает offset значением 1000 включительно.
   // При limit=100 это даёт страницы offset 0..1000 (до 1100 чатов).
@@ -3848,11 +3851,17 @@ async function avitoMessengerAccountMapGet(sql, profile) {
       const sellerId = avitoMessengerSellerUserId(chat), itemId = avitoMessengerItemId(chat);
       if (!sellerId) { unidentifiedChats++; continue; }
       if (!counts.has(sellerId)) counts.set(sellerId, {
-        seller_user_id: sellerId, chats_count: 0, sample_item_ids: new Set(), sample_chat_ids: new Set()
+        seller_user_id: sellerId, chats_count: 0, sample_item_ids: new Set(), sample_chat_ids: new Set(),
+        owner_evidence: new Map(), unresolved_items: 0
       });
       const row = counts.get(sellerId);
       row.chats_count++;
-      if (itemId && row.sample_item_ids.size < 10) row.sample_item_ids.add(itemId);
+      if (itemId) {
+        if (row.sample_item_ids.size < 10) row.sample_item_ids.add(itemId);
+        const itemOwner = String(listingOwners.get(itemId) || "");
+        if (itemOwner) row.owner_evidence.set(itemOwner, (row.owner_evidence.get(itemOwner) || 0) + 1);
+        else row.unresolved_items++;
+      } else row.unresolved_items++;
       const chatId = String(chat?.id || chat?.chat_id || "");
       if (chatId && row.sample_chat_ids.size < 5) row.sample_chat_ids.add(chatId);
     }
@@ -3864,12 +3873,25 @@ async function avitoMessengerAccountMapGet(sql, profile) {
   const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role))
     .map(p => ({ id: String(p.id), name: String(p.full_name || p.email || p.id), role: String(p.role) }));
   const mapping = state.messenger_seller_profile_map || {};
-  const accounts = [...counts.values()].map(row => ({
-    seller_user_id: row.seller_user_id, id_kind: "seller_user_id",
-    classification: mapping[row.seller_user_id] ? "mapped_by_admin" : "unverified",
-    chats_count: row.chats_count, sample_item_ids: [...row.sample_item_ids],
-    sample_chat_ids: [...row.sample_chat_ids], profile_id: String(mapping[row.seller_user_id] || "")
-  })).sort((a,b) => b.chats_count-a.chats_count);
+  const accounts = [...counts.values()].map(row => {
+    const evidence = [...row.owner_evidence.entries()].sort((a,b) => b[1]-a[1]);
+    const evidenceProfiles = [...new Set(evidence.map(([profileId]) => profileId))];
+    const suggestedProfileId = evidenceProfiles.length === 1 ? evidenceProfiles[0] : "";
+    const suggestionConflict = evidenceProfiles.length > 1;
+    return {
+      seller_user_id: row.seller_user_id, id_kind: "seller_user_id",
+      classification: mapping[row.seller_user_id] ? "mapped_by_admin"
+        : suggestedProfileId ? "suggested_by_listing_owner"
+        : suggestionConflict ? "conflicting_listing_owners" : "unverified",
+      chats_count: row.chats_count, sample_item_ids: [...row.sample_item_ids],
+      sample_chat_ids: [...row.sample_chat_ids], profile_id: String(mapping[row.seller_user_id] || ""),
+      suggested_profile_id: String(suggestedProfileId || ""),
+      suggestion_conflict: suggestionConflict,
+      owner_evidence_count: evidence.reduce((sum, entry) => sum + entry[1], 0),
+      owner_evidence_profiles: evidence.map(([profileId, count]) => ({ profile_id: profileId, chats_count: count })),
+      unresolved_item_chats: row.unresolved_items
+    };
+  }).sort((a,b) => b.chats_count-a.chats_count);
   return {
     ok: true, scanned_chats: scannedChats, unidentified_chats: unidentifiedChats,
     scan_limit_reached: scanLimitReached, accounts, profiles: activeProfiles,
