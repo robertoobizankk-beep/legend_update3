@@ -2887,7 +2887,8 @@ async function avitoDataAudit(sql, profile) {
     const key = String(call.assignment_source || "без источника");
     bySource[key] = (bySource[key] || 0) + 1;
   }
-  const mappedCalls = calls.filter(call => call.avito_employee_id && employeeMap[String(call.avito_employee_id)]);
+  const mappedCalls = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.some(id => !!employeeMap[id]));
+  const callsWithEvidence = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.length > 0);
   const historyDocs = viewDocs.filter(doc => String(doc.id || "").startsWith("messenger_history_") && doc.id !== "messenger_history_state");
   const historyMessages = historyDocs.reduce((sum, doc) => sum + (Array.isArray(doc.messages) ? doc.messages.length : 0), 0);
   let messenger = { ok: false, error: "", chats_total: 0, assigned: 0, unassigned: 0, by_source: {}, with_item_id: 0, with_seller_user_id: 0, samples: [] };
@@ -2905,8 +2906,17 @@ async function avitoDataAudit(sql, profile) {
   } catch (error) { messenger.error = String(error?.message || error).slice(0, 240); }
   return {
     ok: true, checked_at: new Date().toISOString(),
-    ydb_calls: { total: calls.length, assigned: assigned.length, unassigned: unassigned.length, calls_with_employee_id: calls.filter(call => !!call.avito_employee_id).length, employee_id_already_mapped: mappedCalls.length, by_assignment_source: bySource,
-      samples: calls.slice(0, 5).map(call => ({ id: call.id, occurred_at: call.occurred_at, ad_id: call.ad_id, avito_employee_id: call.avito_employee_id, owner_id: call.owner_id, assignment_source: call.assignment_source, assignment_confidence: call.assignment_confidence })) },
+    ydb_calls: { total: calls.length, assigned: assigned.length, unassigned: unassigned.length,
+      calls_with_employee_id: calls.filter(call => !!call.avito_employee_id).length,
+      calls_with_stats_employee_id: calls.filter(call => !!call.avito_stats_employee_id).length,
+      calls_with_phone_employee_id: calls.filter(call => !!call.avito_phone_employee_id).length,
+      calls_with_any_employee_evidence: callsWithEvidence.length,
+      employee_evidence_matches_mapping: mappedCalls.length,
+      employee_id_already_mapped: mappedCalls.length, by_assignment_source: bySource,
+      samples: calls.slice(0, 8).map(call => ({ id: call.id, occurred_at: call.occurred_at, ad_id: call.ad_id,
+        avito_employee_id: call.avito_employee_id, avito_stats_employee_id: call.avito_stats_employee_id,
+        avito_phone_employee_id: call.avito_phone_employee_id,
+        owner_id: call.owner_id, assignment_source: call.assignment_source, assignment_confidence: call.assignment_confidence })) },
     employees: { official_roster: (state?.avito_employees || []).length, mapped_employees: Object.keys(employeeMap).filter(id => !!employeeMap[id]).length, mapped_employee_ids: Object.keys(employeeMap).filter(id => !!employeeMap[id]), unknown_ids: state?.avito_unknown_employee_ids || [], active_crm_profiles: profiles.filter(p => p.is_active !== false).length },
     item_ownership: { items_mapped: Object.keys(state?.item_owner_map_v2 || {}).length, last_synced_at: state?.item_owner_map_synced_at || null, last_sync_summary: state?.item_owner_map_sync_summary || null },
     messenger: { ...messenger, stored_chat_histories: historyDocs.length, stored_messages: historyMessages },
