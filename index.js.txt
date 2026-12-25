@@ -4015,7 +4015,8 @@ export async function handler(event) {
     const profile = await requireProfile(sql, user);
     if (input.op === "me") return response(200, { user: { id: user.id, email: profile.email }, profile: profileView(profile) }, event);
     if (input.op === "avito_messenger_account_map_get") return response(200, await avitoMessengerAccountMapGet(sql, profile), event);
-    if (input.op === "avito_messenger_account_map_save") return response(200, await avitoMessengerAccountMapSave(sql, profile, input), event);\n    if (input.op === "avito_messenger_chats") return response(200, await avitoMessengerListChats(sql, profile, input), event);
+    if (input.op === "avito_messenger_account_map_save") return response(200, await avitoMessengerAccountMapSave(sql, profile, input), event);
+    if (input.op === "avito_messenger_chats") return response(200, await avitoMessengerListChats(sql, profile, input), event);
     if (input.op === "avito_messenger_messages") return response(200, await avitoMessengerGetMessages(sql, profile, input), event);
     if (input.op === "avito_messenger_send") return response(200, await avitoMessengerSendMessage(sql, profile, input), event);
      if (input.op === "avito_messenger_sync_messages") return response(200, await avitoMessengerSyncMessages(sql, profile, input), event);
