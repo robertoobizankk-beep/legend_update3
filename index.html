@@ -1257,8 +1257,14 @@ function renderAvitoAccountMappings(){
  const host=$('avitoAccountMappingList');if(!host)return;
  if(!avitoSellerAccounts.length){host.innerHTML='<p class="muted">В просмотренных чатах не найден seller_user_id.</p>';return;}
  const options='<option value="">Не привязывать / оставить неопределённым</option>'+avitoAccountProfiles.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(roleLabel(p.role))+'</option>').join('');
- host.innerHTML=avitoSellerAccounts.map(a=>'<div class="avito-account"><strong>Avito seller_user_id: '+esc(a.seller_user_id)+'</strong><div class="muted">Тип ID: аккаунт продавца (не ID сотрудника CallTracking) · Статус: '+(a.profile_id?'привязан вручную':'не подтверждён / не распределён')+' · Чатов: '+Number(a.chats_count||0)+(a.sample_item_ids?.length?' · Объявления: '+esc(a.sample_item_ids.join(', ')):'')+(a.sample_chat_ids?.length?' · Примеры чатов: '+esc(a.sample_chat_ids.join(', ')):'')+'</div><label>Привязать к сотруднику CRM только после проверки принадлежности</label><select id="avitoAccountMap_'+esc(a.seller_user_id)+'">'+options+'</select></div>').join('');
- for(const a of avitoSellerAccounts){const el=$('avitoAccountMap_'+a.seller_user_id);if(el)el.value=a.profile_id||'';}
+ const profileName=id=>avitoAccountProfiles.find(p=>String(p.id)===String(id))?.name||'неизвестный профиль';
+ host.innerHTML=avitoSellerAccounts.map(a=>{
+  const suggested=String(a.suggested_profile_id||'');
+  const suggestion=a.profile_id?'Уже привязан вручную':suggested?'Предварительное совпадение по владельцу объявлений: '+profileName(suggested)+' ('+Number(a.owner_evidence_count||0)+' чатов с подтверждённым владельцем). Проверьте перед сохранением.':a.suggestion_conflict?'Конфликт: объявления этого аккаунта связаны с разными сотрудниками CRM. Автоматически не назначаем.':'Совпадение пока не найдено по имеющимся данным CRM.';
+  const evidence=(a.owner_evidence_profiles||[]).map(x=>profileName(x.profile_id)+' — '+Number(x.chats_count)+' чатов').join('; ');
+  return '<div class="avito-account"><strong>Avito seller_user_id: '+esc(a.seller_user_id)+'</strong><div class="muted">Тип ID: аккаунт продавца · Чатов: '+Number(a.chats_count||0)+' · '+esc(suggestion)+(evidence?' · Данные: '+esc(evidence):'')+(a.unresolved_item_chats?' · Без подтверждённого владельца объявления: '+Number(a.unresolved_item_chats):'')+(a.sample_item_ids?.length?' · Примеры объявлений: '+esc(a.sample_item_ids.join(', ')):'')+'</div><label>Проверить и при необходимости подтвердить сотрудника CRM</label><select id="avitoAccountMap_'+esc(a.seller_user_id)+'">'+options+'</select></div>';
+ }).join('');
+ for(const a of avitoSellerAccounts){const el=$('avitoAccountMap_'+a.seller_user_id);if(el)el.value=a.profile_id||a.suggested_profile_id||'';}
 }
 async function saveAvitoAccountMappings(){
  if(!avitoSellerAccounts.length){alert('Сначала загрузите аккаунты Avito.');return;}
