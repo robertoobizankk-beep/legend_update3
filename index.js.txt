@@ -2793,7 +2793,7 @@ async function avitoEmployeeIdentitySave(sql, profile, input) {
     employee_profile_map_updated_at: new Date().toISOString(),
     messenger_seller_profile_map_updated_at: new Date().toISOString()
   });
-  const distribution = await avitoReconcileCallOwners(sql, { ...state, employee_profile_map: employeeMap }, 2000);
+  const distribution = await avitoReconcileCallOwners(sql, { ...state, employee_profile_map: employeeMap }, 10000);
   await addRecord(sql, "audit_log", {
     entity_type: "avito_employee_identity", entity_id: String(profile.id), action: "self_update",
     actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
