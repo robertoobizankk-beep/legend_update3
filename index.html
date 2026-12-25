@@ -2845,17 +2845,17 @@ async function sendAvitoMessengerBulk(){
 </style>
 
 <style id="legendiz-global-dark-gold-v1">
-/* LEGENDIZ CRM: dark graphite site, gold controls */
+/* LEGENDIZ premium: near-black interface, restrained antique-gold accents */
 :root{
- --lg-bg:#171614;--lg-panel:#211f1c;--lg-panel-2:#29251f;--lg-border:#453a2b;
- --lg-text:#eee7db;--lg-muted:#b4a894;--lg-gold:#b89455;--lg-gold-hover:#c9a96d;
+ --lg-bg:#090a0c;--lg-panel:#111316;--lg-panel-2:#171a1e;--lg-border:#292d32;
+ --lg-text:#eceff2;--lg-muted:#969da5;--lg-gold:#c2a064;--lg-gold-hover:#d0b477;
 }
 html,body{background:var(--lg-bg)!important;color:var(--lg-text)!important}
 body{color-scheme:dark}
 #app,.app,.app-shell,.main,.main-content,.content,.workspace,.page-content,
 main,.container,.dashboard,.layout,.crm-layout{background:var(--lg-bg)!important;color:var(--lg-text)!important}
 header,.header,.topbar,.top-bar,.navbar,.sidebar,.side-menu,.navigation,
-nav,.nav,.tabs,.tabbar{background:#1d1b18!important;color:var(--lg-text)!important;border-color:var(--lg-border)!important}
+nav,.nav,.tabs,.tabbar{background:#0d0f11!important;color:var(--lg-text)!important;border-color:var(--lg-border)!important}
 .card,.panel,.section,.widget,.modal,.modal-content,.dialog,.dropdown-menu,
 .stat-card,.dashboard-card,.content-card,.table-wrap,.table-container{
  background:var(--lg-panel)!important;color:var(--lg-text)!important;border-color:var(--lg-border)!important;
@@ -2863,37 +2863,59 @@ nav,.nav,.tabs,.tabbar{background:#1d1b18!important;color:var(--lg-text)!importa
 h1,h2,h3,h4,h5,h6,label,strong,th{color:var(--lg-text)}
 p,small,.muted,.subtitle,.description,.hint{color:var(--lg-muted)}
 input,select,textarea,[contenteditable="true"]{
- background:#171614!important;color:var(--lg-text)!important;border:1px solid #5b4a32!important;
+ background:#0c0e10!important;color:var(--lg-text)!important;border:1px solid #30353b!important;
  color-scheme:dark
 }
-input::placeholder,textarea::placeholder{color:#8f8779!important}
+input:focus,select:focus,textarea:focus,[contenteditable="true"]:focus{
+ border-color:#8f7548!important;outline:1px solid rgba(194,160,100,.18)!important
+}
+input::placeholder,textarea::placeholder{color:#707780!important}
 table{background:var(--lg-panel)!important;color:var(--lg-text)!important;border-color:var(--lg-border)!important}
-th{background:#30291f!important;color:#d9bd83!important;border-color:var(--lg-border)!important}
-td,tr{background:var(--lg-panel)!important;color:var(--lg-text)!important;border-color:#393229!important}
-button,.btn,[role="button"],input[type="button"],input[type="submit"]{
- background:linear-gradient(180deg,#c5a366,#a9854c)!important;color:#17130d!important;
- border:1px solid #c5a366!important;border-radius:8px!important;font-weight:650!important;
- box-shadow:0 2px 7px rgba(0,0,0,.2)!important
+th{background:#191c20!important;color:#c5a66c!important;border-color:var(--lg-border)!important}
+td,tr{background:var(--lg-panel)!important;color:var(--lg-text)!important;border-color:#252a2f!important}
+/* Ordinary controls remain dark; gold is reserved for primary actions */
+button,.btn,[role="button"],input[type="button"]{
+ background:#191c20!important;color:#d8dce0!important;border:1px solid #343a40!important;
+ border-radius:8px!important;font-weight:550!important;box-shadow:none!important
 }
-button:hover,.btn:hover,[role="button"]:hover,input[type="button"]:hover,input[type="submit"]:hover{
- background:linear-gradient(180deg,#d2b477,#b89455)!important;color:#17130d!important
+button:hover,.btn:hover,[role="button"]:hover,input[type="button"]:hover{
+ background:#23272c!important;color:#f1f3f5!important;border-color:#555d65!important
 }
-button:disabled,.btn:disabled{opacity:.48!important}
+button.primary,.btn-primary,.primary,[type="submit"],button[type="submit"],
+.avito-btn-primary,#tab-avito .avito-section button.primary,
+#tab-avito .avito-hero-actions .avito-btn-primary,
+#tab-avito .avm-actions button.primary{
+ background:#b49358!important;color:#11100d!important;border:1px solid #b49358!important;
+ font-weight:700!important;box-shadow:0 2px 9px rgba(0,0,0,.24)!important
+}
+button.primary:hover,.btn-primary:hover,.primary:hover,[type="submit"]:hover,
+button[type="submit"]:hover,.avito-btn-primary:hover{
+ background:#c5a66b!important;color:#11100d!important;border-color:#c5a66b!important
+}
+button:disabled,.btn:disabled{opacity:.45!important}
 button.danger,.btn-danger,.danger,[class*="danger"] button{
- background:#6b3029!important;color:#fff0eb!important;border-color:#854238!important
+ background:#482321!important;color:#f0c4bd!important;border-color:#70403a!important
 }
 button.success,.btn-success,.success-btn{
- background:#35513a!important;color:#e5f1e4!important;border-color:#527958!important
+ background:#1c3023!important;color:#c3dfc9!important;border-color:#35543e!important
 }
-a{color:#d5b879}
+a{color:#c4a66e}
+a:hover{color:#dfc58e}
 hr,.divider{border-color:var(--lg-border)!important}
 .badge,.pill,.status{border-color:var(--lg-border)}
 #modal,.modal-backdrop{color:var(--lg-text)}
-/* Keep Avito Track's existing layout and role permissions; unify its controls */
-#tab-avito .avito-section button:not(.danger),
-#tab-avito .avito-calls-filters button,
-#tab-avito .avm-actions button{
- background:linear-gradient(180deg,#c5a366,#a9854c)!important;color:#17130d!important;border-color:#c5a366!important
+/* Gold details: icons, selected states and fine borders only */
+svg:not(button svg),.icon,.lucide{color:var(--lg-gold)}
+.nav button.active,.tabs button.active,.tabbar button.active,
+nav a.active,.nav a.active,[aria-current="page"]{
+ color:var(--lg-gold)!important;border-color:rgba(194,160,100,.45)!important
+}
+.avito-section button:not(.primary):not(.danger),
+#tab-avito .avito-calls-filters button,#tab-avito .avm-actions button{
+ background:#191c20!important;color:#d8dce0!important;border:1px solid #343a40!important
+}
+#tab-avito .avito-section button.primary,#tab-avito .avm-actions button.primary{
+ background:#b49358!important;color:#11100d!important;border-color:#b49358!important
 }
 </style>
 </body></html>
