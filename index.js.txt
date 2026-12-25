@@ -233,6 +233,7 @@ function profileView(profile, includePrivate = false) {
     ...(includePrivate ? {
       phone: String(profile.phone || ""),
       avito_linked_phone: String(profile.avito_linked_phone || ""),
+      avito_linked_phones: Array.isArray(profile.avito_linked_phones) ? profile.avito_linked_phones : (profile.avito_linked_phone ? [profile.avito_linked_phone] : []),
       avito_employee_id: String(profile.avito_employee_id || ""),
       avito_account_id: String(profile.avito_account_id || "")
     } : {})
@@ -2753,21 +2754,27 @@ async function avitoUnknownEmployeeIdsGet(sql, profile) {
 }
 
 async function avitoEmployeeIdentitySave(sql, profile, input) {
-  const phoneRaw = String(input.phone || "").trim();
-  const phoneDigits = phoneRaw.replace(/\D/g, "");
-  let phone = "";
-  if (phoneDigits) {
-    const normalized = phoneDigits.length === 11 && phoneDigits[0] === "8" ? "7" + phoneDigits.slice(1)
-      : phoneDigits.length === 10 ? "7" + phoneDigits : phoneDigits;
-    if (!/^7\d{10}$/.test(normalized)) throw httpError("Введите номер телефона, привязанный к Avito, в формате +7 999 123-45-67.", 400);
-    phone = "+" + normalized;
+  const normalizePhone = (raw) => {
+    const digits = String(raw || "").replace(/\D/g, "");
+    if (!digits) return "";
+    const normalized = digits.length === 11 && digits[0] === "8" ? "7" + digits.slice(1)
+      : digits.length === 10 ? "7" + digits : digits;
+    if (!/^7\d{10}$/.test(normalized)) throw httpError("Введите номер телефона Avito в формате +7 999 123-45-67.", 400);
+    return "+" + normalized;
+  };
+  const phone = normalizePhone(input.phone);
+  const phone2 = normalizePhone(input.phone2);
+  if (phone && phone2 && phoneDigitsToNormalized(phone) === phoneDigitsToNormalized(phone2)) {
+    throw httpError("Первый и второй номера не должны совпадать.", 400);
   }
+  const linkedPhones = [phone, phone2].filter(Boolean);
   const accountId = String(input.account_id || "").trim();
   if (accountId && (!/^\d+$/.test(accountId) || accountId === "0")) throw httpError("Avito account ID должен содержать только цифры.", 400);
   const profiles = await getCollection(sql, "profiles");
-  const duplicatePhone = phone && profiles.some(item => String(item.id) !== String(profile.id) &&
-    item.is_active !== false && avitoNormalizeEmployeePhone(item.avito_linked_phone || item.phone || item.personal_phone || "") === phoneDigitsToNormalized(phone));
-  if (duplicatePhone) throw httpError("Этот номер уже указан у другого сотрудника CRM. Проверьте номер или обратитесь к руководителю.", 409);
+  const duplicatePhone = linkedPhones.some(candidate => profiles.some(item => String(item.id) !== String(profile.id) &&
+    item.is_active !== false && [item.avito_linked_phone, ...(Array.isArray(item.avito_linked_phones) ? item.avito_linked_phones : []), item.phone, item.personal_phone]
+      .some(existing => existing && avitoNormalizeEmployeePhone(existing) === phoneDigitsToNormalized(candidate))));
+  if (duplicatePhone) throw httpError("Один из этих номеров уже указан у другого сотрудника CRM. Проверьте номер или обратитесь к руководителю.", 409);
   const stateId = "corporate_calltracking";
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const sellerMap = { ...(state.messenger_seller_profile_map || {}) };
@@ -2780,19 +2787,19 @@ async function avitoEmployeeIdentitySave(sql, profile, input) {
     throw httpError("Этот Avito account ID уже закреплён за другим сотрудником или корпоративным профилем.", 409);
   }
   if (accountId) sellerMap[accountId] = String(profile.id);
-  const updated = { ...profile, avito_linked_phone: phone, avito_account_id: accountId, updated_at: new Date().toISOString() };
+  const updated = { ...profile, avito_linked_phone: phone, avito_linked_phones: linkedPhones, avito_account_id: accountId, updated_at: new Date().toISOString() };
   await putDoc(sql, "profiles", String(profile.id), updated);
   await putDoc(sql, "avito_view_state", stateId, { ...state, id: stateId, messenger_seller_profile_map: sellerMap, messenger_seller_profile_map_updated_at: new Date().toISOString() });
   const distribution = await avitoReconcileCallOwners(sql, state, 10000);
   await addRecord(sql, "audit_log", {
     entity_type: "avito_employee_identity", entity_id: String(profile.id), action: "self_update",
     actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
-    details: "Сотрудник обновил телефон, привязанный к Avito, и личный Avito account ID. Account ID: " + (accountId || "не указан") + "."
+    details: "Сотрудник обновил номера, привязанные к Avito, и личный Avito account ID. Номеров: " + linkedPhones.length + "."
   });
   return { ok: true, profile: profileView(updated, true), reassigned_count: distribution.reassigned,
     remaining_count: distribution.remaining,
     message: "Данные сохранены. Автоматически перераспределено звонков: " + distribution.reassigned +
-      ". Личный account ID добавлен в сопоставление переписок; новые сообщения будут учитывать его при синхронизации." };
+      ". Учитываемых номеров Avito: " + linkedPhones.length + "; личный account ID добавлен в сопоставление переписок." };
 }
 
 function phoneDigitsToNormalized(value) {
@@ -3485,7 +3492,8 @@ function avitoProfileByPersonalPhone(profiles, sellerPhone) {
   const phone = avitoNormalizeEmployeePhone(sellerPhone);
   if (!phone) return { profile_id: "", ambiguous: false };
   const matches = (profiles || []).filter(item => item.is_active !== false &&
-    avitoNormalizeEmployeePhone(item.avito_linked_phone || item.phone || item.personal_phone || "") === phone);
+    [item.avito_linked_phone, ...(Array.isArray(item.avito_linked_phones) ? item.avito_linked_phones : []), item.phone, item.personal_phone]
+      .some(value => value && avitoNormalizeEmployeePhone(value) === phone));
   return { profile_id: matches.length === 1 ? String(matches[0].id) : "", ambiguous: matches.length > 1 };
 }
 
