@@ -3419,7 +3419,7 @@ async function avitoMessengerRequest(auth, path, method = "GET", body = null) {
     if (data?.error?.fields) detailParts.push(JSON.stringify(data.error.fields));
     if (Array.isArray(data?.errors)) detailParts.push(JSON.stringify(data.errors));
     const detail = detailParts.filter(Boolean).join(" | ") || raw || "Avito не вернул описание ошибки.";
-    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-distribution-diagnostic-2] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
+    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-distribution-diagnostic-3] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
   }
   return data;
 }
@@ -3581,9 +3581,14 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
   const assignmentDoc = await getDoc(sql, "avito_view_state", "messenger_assignments") || { chat_owner_map: {} };
   const chats = [];
   const pageSize = Math.max(1, Math.min(100, Number(input.limit) || 100));
-  const startOffset = Math.max(0, Math.min(10000, Number(input.offset) || 0));
+  // Avito Messenger v2 validates offset <= 1000. Never request 1020+
+  // (the previous cursor loop produced HTTP 400 after the first 1,000 chats).
+  const startOffset = Math.max(0, Math.min(1000, Number(input.offset) || 0));
   let nextOffset = startOffset, hasMore = false;
-  const maxOffset = input.summary_only === true ? startOffset + pageSize : startOffset + 1000;
+  const maxOffset = Math.min(
+    input.summary_only === true ? startOffset + pageSize : startOffset + 1000,
+    1000
+  );
   for (let offset = startOffset; offset < maxOffset; offset += pageSize) {
     const data = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=" + pageSize + "&offset=" + offset);
     const rows = data?.chats || data?.items || data?.result?.chats || data?.result?.items || data?.result || [];
@@ -3626,7 +3631,7 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
     }
     if (rows.length === pageSize) {
       nextOffset = offset + rows.length;
-      hasMore = nextOffset < 10000;
+      hasMore = nextOffset < 1000;
     } else {
       hasMore = false;
       nextOffset = 0;
@@ -4044,7 +4049,7 @@ export async function handler(event) {
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
-      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-distribution-diagnostic-2" }, event);
+      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-distribution-diagnostic-3" }, event);
     }
 
     const { sql } = await getDb();
