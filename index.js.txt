@@ -2523,16 +2523,7 @@ async function avitoEmployeesGet(sql, profile) {
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const profiles = await getCollection(sql, "profiles");
   const mapping = state.employee_profile_map || {};
-  // IDs из calls/stats могут отсутствовать в getEmployeesV1. Не теряем их:
-  // руководитель сможет явно сопоставить такой ID с профилем CRM.
-  const knownIds = new Set(employees.map(employee => String(employee.employee_id)));
-  const orphanIds = Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : [];
-  for (const rawId of orphanIds) {
-    const employeeId = String(rawId || "");
-    if (!/^\d+$/.test(employeeId) || knownIds.has(employeeId)) continue;
-    employees.push({ employee_id: employeeId, name: "ID из статистики Avito (нет в списке сотрудников)", email: "", phones: [], is_chief: false, is_unlisted: true });
-    knownIds.add(employeeId);
-  }
+  // Неизвестные ID намеренно не добавляем в список сотрудников: для них отдельный экран.
   const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role));
   const byEmail = new Map();
   for (const p of activeProfiles) {
@@ -2578,16 +2569,41 @@ async function avitoEmployeesGet(sql, profile) {
   };
 }
 
+async function avitoUnknownEmployeeIdsGet(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Просматривать неизвестные ID Avito может только руководитель или БОСС.", 403);
+  const state = await getDoc(sql, "avito_view_state", "corporate_calltracking") || {};
+  const known = new Set((Array.isArray(state.avito_employees) ? state.avito_employees : []).map(e => String(e?.employee_id || "")));
+  const ids = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
+    .filter(id => /^\d+$/.test(id) && id !== "0" && !known.has(id));
+  const mapping = state.employee_profile_map || {};
+  const profiles = await getCollection(sql, "profiles");
+  const profileById = new Map(profiles.map(p => [String(p.id), p]));
+  const calls = await getCollection(sql, "avito_calls");
+  const result = ids.map(employeeId => {
+    const matched = calls.filter(call => String(call.avito_employee_id || "") === employeeId);
+    const ownerId = String(mapping[employeeId] || "");
+    const owner = ownerId ? profileById.get(ownerId) : null;
+    return {
+      employee_id: employeeId, mapped_profile_id: ownerId,
+      mapped_profile_name: owner ? String(owner.full_name || owner.name || owner.email || "") : "",
+      calls_count: matched.length,
+      last_call_at: matched.reduce((latest, call) => {
+        const value = String(call.call_time || call.created_at || "");
+        return value > latest ? value : latest;
+      }, "")
+    };
+  });
+  return { ok: true, ids: result, count: result.length };
+}
+
 async function avitoEmployeeMapSave(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("Сопоставлять сотрудников Avito может только руководитель или БОСС.", 403);
   const stateId = "corporate_calltracking";
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
   if (!roster.length) throw httpError("Сначала нажмите «Загрузить сотрудников Avito».", 400);
-  const validIds = new Set([
-    ...roster.map(employee => String(employee.employee_id)),
-    ...(Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids.map(String) : [])
-  ]);
+  // Сопоставления в этом блоке разрешены только для штатного списка getEmployeesV1.
+  const validIds = new Set(roster.map(employee => String(employee.employee_id)));
   const profiles = await getCollection(sql, "profiles");
   const profileMap = new Map(profiles.filter(p => p.is_active !== false).map(p => [String(p.id), p]));
   const rows = Array.isArray(input.mappings) ? input.mappings : [];
@@ -3490,6 +3506,7 @@ export async function handler(event) {
     if (input.op === "avito_connection_check") return response(200, await avitoApiConnectionCheck(sql, profile), event);
     if (input.op === "avito_api_diagnostics") return response(200, await avitoApiDiagnostics(sql, profile), event);
     if (input.op === "avito_employees_get") return response(200, await avitoEmployeesGet(sql, profile), event);
+    if (input.op === "avito_unknown_employee_ids_get") return response(200, await avitoUnknownEmployeeIdsGet(sql, profile), event);
     if (input.op === "avito_employee_map_save") return response(200, await avitoEmployeeMapSave(sql, profile, input), event);
     if (input.op === "avito_employee_assign") return response(200, await avitoEmployeeAssign(sql, profile, input), event);
     if (input.op === "avito_settings_get") return response(200, await avitoSettingsGet(sql, profile), event);
