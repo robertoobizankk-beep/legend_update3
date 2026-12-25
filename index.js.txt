@@ -3436,11 +3436,12 @@ function avitoEmployeeIdBySellerPhone(state, sellerPhone) {
 // the primary resolved ID was cleared after a conflict.
 function avitoCallEmployeeEvidence(call, state) {
   const phoneMatch = avitoEmployeeIdBySellerPhone(state, call?.seller_phone || call?.sellerPhone || "");
+  // avito_employee_id — вычисляемое поле старых версий CRM, а не первичный источник.
+  // Не используем его как доказательство: оно могло сохраниться от прежнего ошибочного назначения.
+  const phoneId = phoneMatch.employee_id || (!phoneMatch.ambiguous ? call?.avito_phone_employee_id : "");
   const ids = [...new Set([
     call?.avito_stats_employee_id,
-    call?.avito_employee_id,
-    call?.avito_phone_employee_id,
-    phoneMatch.employee_id
+    phoneId
   ].map(value => String(value || "").trim()).filter(value => /^\d+$/.test(value) && value !== "0"))];
   return { ids, phoneMatch, ambiguous_phone: phoneMatch.ambiguous === true };
 }
@@ -3560,8 +3561,11 @@ async function avitoMessengerOwnerMap(sql, state) {
   const byItem = new Map();
   for (const call of calls) {
     const itemId = String(call.ad_id || "");
-    const employeeId = String(call.avito_employee_id || call.avito_stats_employee_id || call.avito_phone_employee_id || "");
-    const ownerId = String(call.owner_id || state?.employee_profile_map?.[employeeId] || "");
+    const evidence = avitoCallEmployeeEvidence(call, state);
+    const mappedOwners = [...new Set(evidence.ids.map(id => String(state?.employee_profile_map?.[id] || "")).filter(Boolean))];
+    const allMapped = evidence.ids.length > 0 && evidence.ids.every(id => !!state?.employee_profile_map?.[id]);
+    const inferredOwner = allMapped && mappedOwners.length === 1 ? mappedOwners[0] : "";
+    const ownerId = String(call.owner_id || inferredOwner || "");
     if (!itemId || !ownerId) continue;
     if (!byItem.has(itemId)) byItem.set(itemId, new Set());
     byItem.get(itemId).add(ownerId);
