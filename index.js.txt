@@ -3396,7 +3396,7 @@ async function avitoMessengerRequest(auth, path, method = "GET", body = null) {
     if (data?.error?.fields) detailParts.push(JSON.stringify(data.error.fields));
     if (Array.isArray(data?.errors)) detailParts.push(JSON.stringify(data.errors));
     const detail = detailParts.filter(Boolean).join(" | ") || raw || "Avito не вернул описание ошибки.";
-    throw httpError("Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
+    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-messenger-diagnostic-3] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
   }
   return data;
 }
@@ -3997,7 +3997,7 @@ export async function handler(event) {
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
-      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-sync-hotfix-2" }, event);
+      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-messenger-diagnostic-3" }, event);
     }
 
     const { sql } = await getDb();
