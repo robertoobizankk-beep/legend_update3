@@ -2752,15 +2752,21 @@ async function avitoEmployeeItemsSync(sql, profile) {
   if (!isCompany && companyIds.length === 1) employeeHeaders = { "X-Employee-Of": companyIds[0] };
   else if (!isCompany && companyIds.length > 1) throw httpError("Avito вернул несколько связанных компаний. Автоматический выбор запрещён; синхронизация объявлений не запускалась.", 409);
 
-  const itemsResponse = await fetch("https://api.avito.ru/core/v1/items?per_page=99&page=1&status=active", { headers, signal: AbortSignal.timeout(20000) });
-  const itemsData = await itemsResponse.json().catch(() => ({}));
-  if (!itemsResponse.ok) throw httpError("Не удалось получить реальные объявления для определения категорий (HTTP " + itemsResponse.status + ").", 502);
-  const resources = itemsData?.resources || itemsData?.result?.resources || [];
-  const categories = [...new Set((Array.isArray(resources) ? resources : []).map(item => {
-    const value = item?.category?.id ?? item?.categoryId ?? item?.category_id;
-    const id = Number(value);
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
-  }).filter(Boolean))];
+  const categoriesFound = new Set();
+  for (let page = 1; page <= 10; page++) {
+    const itemsResponse = await fetch("https://api.avito.ru/core/v1/items?per_page=99&page=" + page + "&status=active", { headers, signal: AbortSignal.timeout(20000) });
+    const itemsData = await itemsResponse.json().catch(() => ({}));
+    if (!itemsResponse.ok) throw httpError("Не удалось получить реальные объявления для определения категорий (HTTP " + itemsResponse.status + ").", 502);
+    const resources = itemsData?.resources || itemsData?.result?.resources || [];
+    const rows = Array.isArray(resources) ? resources : [];
+    for (const item of rows) {
+      const value = item?.category?.id ?? item?.categoryId ?? item?.category_id;
+      const id = Number(value);
+      if (Number.isSafeInteger(id) && id > 0) categoriesFound.add(id);
+    }
+    if (rows.length < 99) break;
+  }
+  const categories = [...categoriesFound];
   if (!categories.length) return { ok: true, employees_checked: 0, categories_checked: 0, items_found: 0, mapped_items: 0, warning: "Avito не вернул активных объявлений с реальными category.id. Случайные категории не использовались; привязка объявлений сотрудников не менялась." };
 
   const foundByItem = new Map(), ambiguousItems = new Set(), failures = [];
