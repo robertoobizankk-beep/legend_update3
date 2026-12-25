@@ -64,8 +64,9 @@ function response(statusCode, payload, event) {
       try { return new URL(value).origin; }
       catch { return value.replace(/\/+$/, ""); }
     });
-  // Default production origin only; wildcard CORS is intentionally disabled.
-  const allowed = configuredOrigins.length ? configuredOrigins : ["https://storage.yandexcloud.net"];
+  // Keep the production Object Storage origin allowed even when optional extra origins are configured.
+  // Wildcard CORS remains disabled; additional origins must be listed explicitly in CRM_ALLOWED_ORIGINS.
+  const allowed = [...new Set(["https://storage.yandexcloud.net", ...configuredOrigins])];
   const allowOrigin = requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null;
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
@@ -2092,8 +2093,8 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
   const stateId = "corporate_calltracking";
   let state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const now = new Date();
-  const explicitFrom = String(input.from_date || "").trim();
-  const explicitTo = String(input.to_date || "").trim();
+  let explicitFrom = String(input.from_date || "").trim();
+  let explicitTo = String(input.to_date || "").trim();
   if ((explicitFrom && !explicitTo) || (!explicitFrom && explicitTo)) {
     throw httpError("Для исторической загрузки укажите обе даты: начало и конец периода.", 400);
   }
@@ -2126,7 +2127,9 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
     return { ok: true, skipped: true, message: "Историческая загрузка выполняется вручную." };
   }
   if (progress && (explicitFrom || explicitTo)) {
-    throw httpError("Историческая загрузка уже выполняется. Нажмите «Продолжить загрузку», чтобы закончить текущий период.", 409);
+    // Continue the saved historical cursor instead of rejecting a stale UI date range.
+    explicitFrom = "";
+    explicitTo = "";
   }
   if (!progress) {
     const lastSyncMs = Date.parse(state.last_sync_at || "");
@@ -2171,6 +2174,19 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
   // Дневная статистика Avito содержит itemId + employeeId + date.
   // Именно она позволяет назначать старые звонки по владельцу объявления на дату звонка.
   const dayEmployeeMap = new Map();
+  const itemEmployeeMap = new Map();
+  const avitoDateKey = value => {
+    if (value == null || value === "") return "";
+    const raw = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      const date = new Date(numeric < 1000000000000 ? numeric * 1000 : numeric);
+      if (Number.isFinite(date.getTime())) return date.toISOString().slice(0, 10);
+    }
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : "";
+  };
   let statsError = "";
   let accountId = String(state.avito_account_id || "");
   let accountCheckWarning = "";
@@ -2251,8 +2267,12 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
             const itemId = String(row?.itemId ?? row?.item_id ?? "");
             const employeeId = String(row?.employeeId ?? row?.employee_id ?? "");
             if (!itemId || itemId === "0" || !employeeId) continue;
+            if (employeeId !== "0") {
+              if (!itemEmployeeMap.has(itemId)) itemEmployeeMap.set(itemId, new Set());
+              itemEmployeeMap.get(itemId).add(employeeId);
+            }
             for (const day of (Array.isArray(row?.days) ? row.days : [])) {
-              const date = String(day?.date || "").slice(0, 10);
+              const date = avitoDateKey(day?.date);
               if (!date || Number(day?.calls || 0) <= 0) continue;
               const key = date + "|" + itemId;
               if (!dayEmployeeMap.has(key)) dayEmployeeMap.set(key, new Set());
@@ -2308,26 +2328,36 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
       const talkDuration = Number(item?.talkDuration ?? item?.talk_duration ?? 0);
       const itemId = item?.itemId ?? item?.item_id ?? null;
       const callTime = String(item?.callTime || item?.call_time || item?.created_at || now.toISOString());
-      const dateKey = callTime.slice(0, 10);
-      const employeeIds = itemId == null ? null : dayEmployeeMap.get(dateKey + "|" + String(itemId));
-      const statsEmployeeId = employeeIds && employeeIds.size === 1 && !employeeIds.has("0")
-        ? [...employeeIds][0] : null;
-      // CallTracking returns sellerPhone; Accounts Hierarchy returns each employee's phones.
-      // Prefer this direct call-level identity when it uniquely identifies one employee.
+      const dateKey = avitoDateKey(callTime);
+      const itemKey = itemId == null ? "" : String(itemId);
+      const dailyIds = new Set([...(itemKey ? (dayEmployeeMap.get(dateKey + "|" + itemKey) || []) : [])]
+        .map(value => String(value || "")).filter(value => /^\d+$/.test(value) && value !== "0"));
+      const itemIdsForEmployee = new Set([...(itemKey ? (itemEmployeeMap.get(itemKey) || []) : [])]
+        .map(value => String(value || "")).filter(value => /^\d+$/.test(value) && value !== "0"));
+      // A daily row with employeeId=0 is not evidence and must not mask item-level stats.
+      const statsCandidates = dailyIds.size === 1 ? dailyIds : itemIdsForEmployee;
+      const statsEmployeeId = statsCandidates.size === 1 ? [...statsCandidates][0] : null;
+      // CallTracking seller phone is an independent identity signal.
       const phoneMatch = avitoEmployeeIdBySellerPhone(state, item?.sellerPhone || item?.seller_phone || "");
       const phoneEmployeeId = phoneMatch.employee_id || null;
-      const employeeIdMismatch = !!(phoneEmployeeId && statsEmployeeId && phoneEmployeeId !== statsEmployeeId);
-      const resolvedEmployeeId = employeeIdMismatch ? null : (phoneEmployeeId || statsEmployeeId);
-      const resolvedOwnerId = resolvedEmployeeId ? String(crmEmployeeMap[resolvedEmployeeId] || "") : "";
+      const evidenceIds = [...new Set([...dailyIds, ...itemIdsForEmployee, ...(phoneEmployeeId ? [phoneEmployeeId] : [])])];
+      const mappedEvidence = [...new Set(evidenceIds.map(id => String(crmEmployeeMap[id] || "")).filter(Boolean))];
+      const employeeIdMismatch = mappedEvidence.length > 1;
+      const resolvedOwnerId = mappedEvidence.length === 1 ? mappedEvidence[0] : "";
+      const resolvedEmployeeId = resolvedOwnerId
+        ? (evidenceIds.find(id => String(crmEmployeeMap[id] || "") === resolvedOwnerId) || "")
+        : "";
       if (employeeIdMismatch) {
         const mismatches = new Set(progress.employee_id_mismatches || []);
-        mismatches.add(statsEmployeeId + " / " + phoneEmployeeId);
+        mismatches.add(evidenceIds.join(" / "));
         progress.employee_id_mismatches = [...mismatches];
       }
-      if (resolvedEmployeeId && !resolvedOwnerId) {
-        const unmapped = new Set(progress.unmapped_employee_ids || []);
-        unmapped.add(resolvedEmployeeId);
-        progress.unmapped_employee_ids = [...unmapped];
+      for (const evidenceId of evidenceIds) {
+        if (!crmEmployeeMap[evidenceId]) {
+          const unmapped = new Set(progress.unmapped_employee_ids || []);
+          unmapped.add(evidenceId);
+          progress.unmapped_employee_ids = [...unmapped];
+        }
       }
       const oldManual = existing?.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(existing?.assignment_source);
       const manualAd = itemId == null ? null : manualAdMap[String(itemId)];
@@ -2497,9 +2527,20 @@ async function avitoEmployeesGet(sql, profile) {
   const tokenData = await tokenResponse.json();
   const accessToken = String(tokenData?.access_token || "");
   if (!accessToken) throw httpError("Авито не вернул токен доступа.", 502);
+  const authHeaders = { "Authorization": "Bearer " + accessToken, "Accept": "application/json" };
+  const hierarchyResponse = await fetch("https://api.avito.ru/getAhInfoV1", {
+    headers: authHeaders, signal: AbortSignal.timeout(15000)
+  });
+  const hierarchyData = await hierarchyResponse.json().catch(() => ({}));
+  const isCompany = hierarchyData?.company?.isCompany === true;
+  const linkedCompanyIds = [...new Set((Array.isArray(hierarchyData?.employees) ? hierarchyData.employees : [])
+    .map(row => String(row?.avitoCompanyId || "")).filter(id => /^\d+$/.test(id)))];
+  if (!isCompany && linkedCompanyIds.length > 1) {
+    throw httpError("Текущий токен связан с несколькими компаниями Avito. Нельзя безопасно выбрать список сотрудников.", 409);
+  }
+  const employeeHeaders = !isCompany && linkedCompanyIds.length === 1 ? { "X-Employee-Of": linkedCompanyIds[0] } : {};
   const response = await fetch("https://api.avito.ru/getEmployeesV1", {
-    method: "GET",
-    headers: { "Authorization": "Bearer " + accessToken, "Accept": "application/json" },
+    method: "GET", headers: { ...authHeaders, ...employeeHeaders },
     signal: AbortSignal.timeout(20000)
   });
   const raw = await response.text();
@@ -2522,16 +2563,7 @@ async function avitoEmployeesGet(sql, profile) {
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const profiles = await getCollection(sql, "profiles");
   const mapping = state.employee_profile_map || {};
-  // IDs из calls/stats могут отсутствовать в getEmployeesV1. Не теряем их:
-  // руководитель сможет явно сопоставить такой ID с профилем CRM.
-  const knownIds = new Set(employees.map(employee => String(employee.employee_id)));
-  const orphanIds = Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : [];
-  for (const rawId of orphanIds) {
-    const employeeId = String(rawId || "");
-    if (!/^\d+$/.test(employeeId) || knownIds.has(employeeId)) continue;
-    employees.push({ employee_id: employeeId, name: "ID из статистики Avito (нет в списке сотрудников)", email: "", phones: [], is_chief: false, is_unlisted: true });
-    knownIds.add(employeeId);
-  }
+  // Неизвестные ID намеренно не добавляем в список сотрудников: для них отдельный экран.
   const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role));
   const byEmail = new Map();
   for (const p of activeProfiles) {
@@ -2555,12 +2587,18 @@ async function avitoEmployeesGet(sql, profile) {
     const firstNameMatches = profileNames.filter(p => p.name.split(" ")[0] === firstName);
     return firstNameMatches.length === 1 ? firstNameMatches[0].id : "";
   };
+  const knownEmployeeIds = new Set(employees.map(employee => String(employee.employee_id)));
+  const manuallyUnknownIds = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  const remainingUnknownIds = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
+    .filter(id => /^\d+$/.test(id) && id !== "0" && (manuallyUnknownIds.has(id) || !knownEmployeeIds.has(id)));
   await putDoc(sql, "avito_view_state", stateId, {
     ...state, id: stateId, avito_employees: employees,
+    avito_unknown_employee_ids: remainingUnknownIds,
+    avito_manually_unknown_employee_ids: [...manuallyUnknownIds],
     avito_employees_updated_at: new Date().toISOString()
   });
   return {
-    ok: true, employees: employees.map(employee => {
+    ok: true, employees: employees.filter(employee => !manuallyUnknownIds.has(String(employee.employee_id))).map(employee => {
       const emailMatch = employee.email ? byEmail.get(employee.email.trim().toLowerCase()) : "";
       const nameMatch = suggestProfileByName(employee.name);
       const suggestedProfileId = mapping[employee.employee_id] || emailMatch || nameMatch || "";
@@ -2577,21 +2615,85 @@ async function avitoEmployeesGet(sql, profile) {
   };
 }
 
+async function avitoEmployeeMoveToUnknown(sql, profile, input) {
+  if (!isLeader(profile)) throw httpError("Перемещать сотрудников Avito в неопределённые ID может только руководитель или БОСС.", 403);
+  const employeeId = String(input.employee_id || "");
+  if (!/^\d+$/.test(employeeId) || employeeId === "0") throw httpError("Некорректный ID сотрудника Avito.", 400);
+  const stateId = "corporate_calltracking";
+  const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
+  const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
+  const employee = roster.find(row => String(row?.employee_id || "") === employeeId);
+  if (!employee) throw httpError("Сотрудник не найден в последнем официальном списке Avito. Обновите список и повторите.", 404);
+  const manual = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  manual.add(employeeId);
+  const unknown = new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String));
+  unknown.add(employeeId);
+  await putDoc(sql, "avito_view_state", stateId, {
+    ...state, id: stateId, avito_manually_unknown_employee_ids: [...manual],
+    avito_unknown_employee_ids: [...unknown], avito_unknown_employee_ids_updated_at: new Date().toISOString()
+  });
+  await addRecord(sql, "audit_log", {
+    entity_type: "avito_employee_mapping", entity_id: employeeId, action: "move_to_unknown",
+    actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
+    details: "Сотрудник Avito " + employeeId + " (" + String(employee.name || employee.fullName || "без имени") + ") вручную перемещён в раздел неопределённых ID."
+  });
+  return { ok: true, employee_id: employeeId, employee_name: String(employee.name || employee.fullName || ""), message: "ID перемещён в раздел «Неопределённые ID». Официальная запись Avito сохранена, назначения звонков и ручные сопоставления не удалялись." };
+}
+
+async function avitoUnknownEmployeeIdsGet(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Просматривать неизвестные ID Avito может только руководитель или БОСС.", 403);
+  const state = await getDoc(sql, "avito_view_state", "corporate_calltracking") || {};
+  const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
+  const rosterById = new Map(roster.map(e => [String(e?.employee_id || ""), e]));
+  const manuallyUnknown = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  const known = new Set(roster.map(e => String(e?.employee_id || "")).filter(id => !manuallyUnknown.has(id)));
+  const ids = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
+    .filter(id => /^\d+$/.test(id) && id !== "0" && (manuallyUnknown.has(id) || !known.has(id)));
+  const mapping = state.employee_profile_map || {};
+  const profiles = await getCollection(sql, "profiles");
+  const profileById = new Map(profiles.map(p => [String(p.id), p]));
+  const calls = await getCollection(sql, "avito_calls");
+  const result = ids.map(employeeId => {
+    const matched = calls.filter(call => String(call.avito_employee_id || "") === employeeId);
+    const ownerId = String(mapping[employeeId] || "");
+    const owner = ownerId ? profileById.get(ownerId) : null;
+    return {
+      id_kind: "employee_id",
+      source: "avito_calls_and_employee_stats",
+      employee_id: employeeId,
+      employee_name: String(rosterById.get(employeeId)?.name || rosterById.get(employeeId)?.fullName || ""),
+      manually_moved: manuallyUnknown.has(employeeId),
+      mapped_profile_id: ownerId,
+      mapped_profile_name: owner ? String(owner.full_name || owner.name || owner.email || "") : "",
+      calls_count: matched.length,
+      last_call_at: matched.reduce((latest, call) => {
+        const value = String(call.call_time || call.created_at || "");
+        return value > latest ? value : latest;
+      }, "")
+    };
+  });
+  return { ok: true, ids: result, count: result.length };
+}
+
 async function avitoEmployeeMapSave(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("Сопоставлять сотрудников Avito может только руководитель или БОСС.", 403);
   const stateId = "corporate_calltracking";
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
   if (!roster.length) throw httpError("Сначала нажмите «Загрузить сотрудников Avito».", 400);
-  const validIds = new Set([
-    ...roster.map(employee => String(employee.employee_id)),
-    ...(Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids.map(String) : [])
-  ]);
+  // Сопоставления в этом блоке разрешены только для штатного списка getEmployeesV1.
+  const manuallyUnknownIds = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  const validIds = new Set(roster.map(employee => String(employee.employee_id)).filter(id => !manuallyUnknownIds.has(id)));
   const profiles = await getCollection(sql, "profiles");
   const profileMap = new Map(profiles.filter(p => p.is_active !== false).map(p => [String(p.id), p]));
   const rows = Array.isArray(input.mappings) ? input.mappings : [];
-  const mapping = {};
-  const usedProfiles = new Set();
+  const mapping = { ...(state.employee_profile_map || {}) };
+  // Пересохраняем штатных сотрудников, но не удаляем отдельно назначенные неизвестные ID.
+  for (const employee of roster) {
+    const employeeId = String(employee.employee_id);
+    if (!manuallyUnknownIds.has(employeeId)) delete mapping[employeeId];
+  }
+  const usedProfiles = new Set(Object.values(mapping).map(String).filter(Boolean));
   for (const row of rows) {
     const employeeId = String(row?.employee_id || "");
     const profileId = String(row?.profile_id || "");
@@ -2612,19 +2714,27 @@ async function avitoEmployeeMapSave(sql, profile, input) {
   let reassigned = 0, remaining = 0;
   const mappingState = { ...state, employee_profile_map: mapping };
   for (const call of calls) {
-    const phoneMatch = avitoEmployeeIdBySellerPhone(mappingState, call.seller_phone || call.sellerPhone || "");
-    const employeeId = String(call.avito_employee_id || phoneMatch.employee_id || "");
-    const targetId = employeeId ? String(mapping[employeeId] || "") : "";
+    const evidence = avitoCallEmployeeEvidence(call, mappingState);
+    const targetIds = [...new Set(evidence.ids.map(id => String(mapping[id] || "")).filter(Boolean))];
     const source = String(call.assignment_source || "");
-    const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(source);
-    if (!targetId || isManual || call.owner_id === targetId) continue;
-    if (reassigned >= 100) { remaining++; continue; }
+    const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict", "avito_employee_mapping_removed"].includes(source);
+    if (isManual) continue;
+    if (targetIds.length !== 1) {
+      if (targetIds.length > 1 && call.owner_id) {
+        if (reassigned >= 2000) { remaining++; continue; }
+        await putDoc(sql, "avito_calls", call.id, { ...call, owner_id: null, unassigned: true, assignment_source: "avito_employee_identity_conflict", assignment_confidence: "conflict", avito_employee_evidence: evidence.ids, updated_at: new Date().toISOString() });
+        reassigned++;
+      }
+      continue;
+    }
+    const targetId = targetIds[0];
+    if (call.owner_id === targetId && !call.unassigned) continue;
+    if (reassigned >= 2000) { remaining++; continue; }
     await putDoc(sql, "avito_calls", call.id, {
-      ...call, avito_employee_id: employeeId,
-      avito_phone_employee_id: phoneMatch.employee_id || call.avito_phone_employee_id || null,
-      owner_id: targetId, unassigned: false,
-      assignment_source: phoneMatch.employee_id === employeeId ? "calltracking_seller_phone" : "avito_employee_mapping",
-      assignment_confidence: phoneMatch.employee_id === employeeId ? "seller_phone" : "employee_account",
+      ...call, owner_id: targetId, unassigned: false,
+      avito_employee_evidence: evidence.ids,
+      assignment_source: evidence.phoneMatch.employee_id && mapping[evidence.phoneMatch.employee_id] === targetId ? "calltracking_seller_phone" : "avito_employee_mapping",
+      assignment_confidence: evidence.phoneMatch.employee_id && mapping[evidence.phoneMatch.employee_id] === targetId ? "seller_phone" : "employee_account",
       updated_at: new Date().toISOString()
     });
     reassigned++;
@@ -2635,6 +2745,247 @@ async function avitoEmployeeMapSave(sql, profile, input) {
     details: "Сохранено сопоставлений сотрудников Avito с профилями CRM: " + Object.keys(mapping).length
   });
   return { ok: true, mapped_count: Object.keys(mapping).length, reassigned_count: reassigned, remaining_count: remaining, message: "Сопоставление сохранено. Назначено звонков из уже загруженной истории: " + reassigned + "." };
+}
+
+async function avitoEmployeeItemsSync(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Синхронизировать объявления сотрудников может только руководитель или БОСС.", 403);
+  const stateId = "corporate_calltracking";
+  const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
+  const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
+  const employeeMap = state.employee_profile_map || {};
+  if (!roster.length) throw httpError("Сначала загрузите официальный список сотрудников Avito.", 400);
+  const mappedEmployees = roster.filter(employee => /^\d+$/.test(String(employee.employee_id || "")) && employeeMap[String(employee.employee_id)]);
+  if (!mappedEmployees.length) return { ok: true, employees_checked: 0, categories_checked: 0, items_found: 0, mapped_items: 0, warning: "Нет сотрудников, сопоставленных с профилями CRM. Сначала сохраните сопоставление сотрудников." };
+
+  const { clientId, clientSecret } = await getAvitoCredentials();
+  if (!clientId || !clientSecret) throw httpError("Не заданы корпоративные ключи Avito.", 503);
+  const tokenResponse = await fetch("https://api.avito.ru/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" },
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: clientId, client_secret: clientSecret }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const tokenData = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || !tokenData?.access_token) throw httpError("Avito не выдал токен для синхронизации объявлений сотрудников (HTTP " + tokenResponse.status + ").", 502);
+  const token = String(tokenData.access_token);
+  const headers = { "Authorization": "Bearer " + token, "Accept": "application/json" };
+  let employeeHeaders = {};
+  const ahResponse = await fetch("https://api.avito.ru/getAhInfoV1", { headers, signal: AbortSignal.timeout(15000) });
+  const ahData = await ahResponse.json().catch(() => ({}));
+  const isCompany = ahData?.company?.isCompany === true;
+  const companyIds = [...new Set((Array.isArray(ahData?.employees) ? ahData.employees : []).map(row => String(row?.avitoCompanyId || "")).filter(id => /^\d+$/.test(id)))];
+  if (!isCompany && companyIds.length === 1) employeeHeaders = { "X-Employee-Of": companyIds[0] };
+  else if (!isCompany && companyIds.length > 1) throw httpError("Avito вернул несколько связанных компаний. Автоматический выбор запрещён; синхронизация объявлений не запускалась.", 409);
+
+  const categoriesFound = new Set();
+  for (let page = 1; page <= 10; page++) {
+    const itemsResponse = await fetch("https://api.avito.ru/core/v1/items?per_page=99&page=" + page + "&status=active", { headers: { ...headers, ...employeeHeaders }, signal: AbortSignal.timeout(20000) });
+    const itemsData = await itemsResponse.json().catch(() => ({}));
+    if (!itemsResponse.ok) throw httpError("Не удалось получить реальные объявления для определения категорий (HTTP " + itemsResponse.status + ").", 502);
+    const resources = itemsData?.resources || itemsData?.result?.resources || itemsData?.result?.items || itemsData?.items || [];
+    const rows = Array.isArray(resources) ? resources : Array.isArray(resources?.items) ? resources.items : Array.isArray(resources?.resources) ? resources.resources : [];
+    for (const item of rows) {
+      const value = item?.category?.id ?? item?.categoryId ?? item?.category_id;
+      const id = Number(value);
+      if (Number.isSafeInteger(id) && id > 0) categoriesFound.add(id);
+    }
+    if (rows.length < 99) break;
+  }
+  const categories = [...categoriesFound];
+  if (!categories.length) return { ok: true, employees_checked: 0, categories_checked: 0, items_found: 0, mapped_items: 0, warning: "Avito не вернул активных объявлений с реальными category.id. Случайные категории не использовались; привязка объявлений сотрудников не менялась." };
+
+  const foundByItem = new Map(), ambiguousItems = new Set(), failures = [];
+  let requests = 0;
+  for (const employee of mappedEmployees) {
+    const employeeId = String(employee.employee_id);
+    for (const categoryId of categories) {
+      let lastItemId = null, page = 0;
+      do {
+        const body = { employeeId: Number(employeeId), categoryId };
+        if (lastItemId) body.lastItemId = Number(lastItemId);
+        let response, data = {};
+        try {
+          response = await fetch("https://api.avito.ru/listItemsByEmployeeIdV1", {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json", ...employeeHeaders },
+            body: JSON.stringify(body), signal: AbortSignal.timeout(20000)
+          });
+          data = await response.json().catch(() => ({}));
+        } catch (error) {
+          failures.push("Сотрудник " + employeeId + ", категория " + categoryId + ": " + String(error?.message || error).slice(0, 100));
+          break;
+        }
+        requests++;
+        if (!response.ok) {
+          failures.push("Сотрудник " + employeeId + ", категория " + categoryId + ": HTTP " + response.status + " " + String(data?.error?.message || data?.message || "").slice(0, 100));
+          break;
+        }
+        const ids = Array.isArray(data?.items) ? data.items : [];
+        for (const rawId of ids) {
+          const itemId = String(rawId || "");
+          if (!/^\d+$/.test(itemId) || itemId === "0") continue;
+          const previous = foundByItem.get(itemId);
+          if (previous && previous.employee_id !== employeeId) {
+            ambiguousItems.add(itemId);
+            foundByItem.delete(itemId);
+          } else if (!ambiguousItems.has(itemId)) {
+            foundByItem.set(itemId, { employee_id: employeeId, profile_id: String(employeeMap[employeeId]), category_id: categoryId });
+          }
+        }
+        lastItemId = ids.length ? String(ids[ids.length - 1]) : null;
+        page++;
+        if (data?.hasNext !== true || !lastItemId || page >= 100) break;
+      } while (true);
+    }
+  }
+
+  const itemOwnerMap = { ...(state.item_owner_map || {}) };
+  const itemOwnerMapV2 = { ...(state.item_owner_map_v2 || {}) };
+  let saved = 0, preservedManual = 0;
+  for (const [itemId, entry] of foundByItem.entries()) {
+    const previous = itemOwnerMapV2[itemId];
+    if (previous && ["manual", "manual_ad_mapping", "manual_call_assignment", "manual_chat"].includes(String(previous.source || ""))) {
+      preservedManual++;
+      continue;
+    }
+    if (!previous && itemOwnerMap[itemId] && String(itemOwnerMap[itemId]) !== entry.profile_id) {
+      preservedManual++;
+      continue;
+    }
+    if (!itemOwnerMap[itemId]) itemOwnerMap[itemId] = entry.profile_id;
+    itemOwnerMapV2[itemId] = {
+      profile_id: entry.profile_id, employee_id: entry.employee_id,
+      category_id: entry.category_id, source: "hierarchy_list_items_by_employee_id",
+      synced_at: new Date().toISOString()
+    };
+    saved++;
+  }
+  await putDoc(sql, "avito_view_state", stateId, {
+    ...state, id: stateId, item_owner_map: itemOwnerMap, item_owner_map_v2: itemOwnerMapV2,
+    item_owner_map_synced_at: new Date().toISOString(),
+    item_owner_map_sync_summary: { employees_checked: mappedEmployees.length, categories_checked: categories.length, requests, items_found: foundByItem.size, ambiguous_items: ambiguousItems.size, mapped_items_saved: saved, preserved_manual: preservedManual, failures: failures.length }
+  });
+  return {
+    ok: true, employees_checked: mappedEmployees.length, categories_checked: categories.length,
+    requests, items_found: foundByItem.size, mapped_items: saved,
+    ambiguous_items: ambiguousItems.size, preserved_manual: preservedManual,
+    failures: failures.slice(0, 12),
+    warning: failures.length ? "Часть запросов Avito не выполнена. Неоднозначные объявления не назначались." : (ambiguousItems.size ? "Объявления, обнаруженные у нескольких сотрудников, оставлены без автоматического назначения." : "")
+  };
+}
+
+async function avitoDataAudit(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Проверять фактическое состояние интеграции может только руководитель или БОСС.", 403);
+  const [calls, state, profiles, viewDocs] = await Promise.all([
+    getCollection(sql, "avito_calls"),
+    getDoc(sql, "avito_view_state", "corporate_calltracking"),
+    getCollection(sql, "profiles"),
+    getCollection(sql, "avito_view_state")
+  ]);
+  const employeeMap = state?.employee_profile_map || {};
+  const assigned = calls.filter(call => !!call.owner_id);
+  const unassigned = calls.filter(call => !call.owner_id);
+  const bySource = {};
+  for (const call of calls) {
+    const key = String(call.assignment_source || "без источника");
+    bySource[key] = (bySource[key] || 0) + 1;
+  }
+  const mappedCalls = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.some(id => !!employeeMap[id]));
+  const callsWithEvidence = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.length > 0);
+  const employeeIdStats = new Map();
+  const effectiveItemOwners = new Map();
+  for (const call of calls) {
+    const evidence = avitoCallEmployeeEvidence(call, state);
+    for (const employeeId of evidence.ids) {
+      if (!employeeIdStats.has(employeeId)) employeeIdStats.set(employeeId, { employee_id: employeeId, calls: 0, mapped: !!employeeMap[employeeId], profile_id: String(employeeMap[employeeId] || ""), assigned: 0, unassigned: 0 });
+      const stat = employeeIdStats.get(employeeId);
+      stat.calls++;
+      if (call.owner_id) stat.assigned++; else stat.unassigned++;
+    }
+    const itemId = String(call.ad_id || "");
+    if (itemId && call.owner_id) {
+      if (!effectiveItemOwners.has(itemId)) effectiveItemOwners.set(itemId, new Set());
+      effectiveItemOwners.get(itemId).add(String(call.owner_id));
+    }
+  }
+  const employeeIdDistribution = [...employeeIdStats.values()].sort((a,b) => b.calls-a.calls).slice(0,30);
+  const effectiveItemsUnique = [...effectiveItemOwners.entries()].filter(([,owners]) => owners.size === 1).length;
+  const effectiveItemsConflicted = [...effectiveItemOwners.entries()].filter(([,owners]) => owners.size > 1).length;
+  const historyDocs = viewDocs.filter(doc => String(doc.id || "").startsWith("messenger_history_") && doc.id !== "messenger_history_state");
+  const historyMessages = historyDocs.reduce((sum, doc) => sum + (Array.isArray(doc.messages) ? doc.messages.length : 0), 0);
+  let messenger = { ok: false, error: "", chats_total: 0, assigned: 0, unassigned: 0, by_source: {}, with_item_id: 0, with_seller_user_id: 0, samples: [] };
+  try {
+    const listed = await avitoMessengerListChats(sql, profile, {});
+    const unresolvedForProbe = (listed.chats || []).filter(chat => !chat.owner_id).slice(0, 5);
+    const chatIdentityProbes = [];
+    if (unresolvedForProbe.length) {
+      const auth = await avitoMessengerCredentials(profile);
+      for (const chat of unresolvedForProbe) {
+        try {
+          const detail = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats/" + encodeURIComponent(String(chat.id)));
+          const root = detail?.chat || detail?.result || detail || {};
+          const identityFields = [];
+          const walk = (value, path = "", depth = 0) => {
+            if (!value || typeof value !== "object" || depth > 4 || identityFields.length >= 60) return;
+            for (const [key, child] of Object.entries(value)) {
+              const next = path ? path + "." + key : key;
+              if (/employee|seller|owner|account|company|user.?id/i.test(key) && (typeof child === "string" || typeof child === "number")) {
+                identityFields.push({ path: next, value: String(child).slice(0, 80) });
+              } else if (child && typeof child === "object") walk(child, next, depth + 1);
+            }
+          };
+          walk(root);
+          chatIdentityProbes.push({
+            chat_id: String(chat.id), item_id: String(chat.item_id || ""),
+            root_keys: Object.keys(root).slice(0, 40),
+            context_keys: Object.keys(root?.context?.value || root?.context || {}).slice(0, 40),
+            identity_fields: identityFields
+          });
+        } catch (error) {
+          chatIdentityProbes.push({ chat_id: String(chat.id), error: String(error?.message || error).slice(0, 180) });
+        }
+      }
+    }
+    messenger = {
+      ok: true, error: "", chats_total: Number(listed.total || 0),
+      chat_identity_probes: chatIdentityProbes,
+      assigned: (listed.chats || []).filter(chat => !!chat.owner_id).length,
+      unassigned: (listed.chats || []).filter(chat => !chat.owner_id).length,
+      by_source: (listed.chats || []).reduce((out, chat) => { const key = String(chat.owner_source || "unknown"); out[key] = (out[key] || 0) + 1; return out; }, {}),
+      with_item_id: (listed.chats || []).filter(chat => !!chat.item_id).length,
+      with_seller_user_id: (listed.chats || []).filter(chat => !!chat.seller_user_id).length,
+      seller_user_id_distribution: Object.entries((listed.chats || []).reduce((out, chat) => {
+        const id = String(chat.seller_user_id || "нет ID");
+        out[id] = (out[id] || 0) + 1; return out;
+      }, {})).sort((a,b) => b[1]-a[1]).slice(0,20).map(([seller_user_id,count]) => ({ seller_user_id, count })),
+      samples: (listed.chats || []).slice(0, 5).map(chat => ({ chat_id: chat.id, item_id: chat.item_id, seller_user_id: chat.seller_user_id, owner_id: chat.owner_id, owner_source: chat.owner_source }))
+    };
+  } catch (error) { messenger.error = String(error?.message || error).slice(0, 240); }
+  return {
+    ok: true, checked_at: new Date().toISOString(),
+    ydb_calls: { total: calls.length, assigned: assigned.length, unassigned: unassigned.length,
+      calls_with_employee_id: calls.filter(call => !!call.avito_employee_id).length,
+      calls_with_stats_employee_id: calls.filter(call => !!call.avito_stats_employee_id).length,
+      calls_with_phone_employee_id: calls.filter(call => !!call.avito_phone_employee_id).length,
+      calls_with_any_employee_evidence: callsWithEvidence.length,
+      employee_evidence_matches_mapping: mappedCalls.length,
+      employee_id_already_mapped: mappedCalls.length, by_assignment_source: bySource,
+      samples: calls.slice(0, 8).map(call => ({ id: call.id, occurred_at: call.occurred_at, ad_id: call.ad_id,
+        avito_employee_id: call.avito_employee_id, avito_stats_employee_id: call.avito_stats_employee_id,
+        avito_phone_employee_id: call.avito_phone_employee_id,
+        owner_id: call.owner_id, assignment_source: call.assignment_source, assignment_confidence: call.assignment_confidence })) },
+    employees: { official_roster: (state?.avito_employees || []).length, mapped_employees: Object.keys(employeeMap).filter(id => !!employeeMap[id]).length, mapped_employee_ids: Object.keys(employeeMap).filter(id => !!employeeMap[id]), unknown_ids: state?.avito_unknown_employee_ids || [], active_crm_profiles: profiles.filter(p => p.is_active !== false).length },
+    employee_id_distribution: employeeIdDistribution,
+    item_ownership: {
+      items_mapped: Object.keys(state?.item_owner_map_v2 || {}).length,
+      items_in_legacy_map: Object.keys(state?.item_owner_map || {}).length,
+      effective_items_from_calls: effectiveItemsUnique,
+      conflicted_items_from_calls: effectiveItemsConflicted,
+      last_synced_at: state?.item_owner_map_synced_at || null,
+      last_sync_summary: state?.item_owner_map_sync_summary || null
+    },
+    messenger: { ...messenger, stored_chat_histories: historyDocs.length, stored_messages: historyMessages },
+    note: "Сверка только читает YDB и список чатов Avito; личные телефоны и тексты сообщений не возвращаются."
+  };
 }
 
 async function avitoEmployeeAssign(sql, profile, input) {
@@ -2669,18 +3020,32 @@ async function avitoEmployeeAssign(sql, profile, input) {
     employee_profile_map_updated_at: now
   });
 
-  let reassigned = 0, remaining = 0, preservedManual = 0;
+  let reassigned = 0, remaining = 0, preservedManual = 0, conflicts = 0;
   const calls = await getCollection(sql, "avito_calls");
   for (const call of calls) {
-    const phoneMatch = avitoEmployeeIdBySellerPhone(state, call.seller_phone || call.sellerPhone || "");
-    const callEmployeeId = String(call.avito_employee_id || phoneMatch.employee_id || "");
-    if (callEmployeeId !== employeeId) continue;
+    const evidence = avitoCallEmployeeEvidence(call, state);
+    if (!evidence.ids.includes(employeeId)) continue;
     const source = String(call.assignment_source || "");
-    const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(source);
+    const isManual = !!call.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict", "avito_employee_mapping_removed"].includes(source);
     if (isManual) { preservedManual++; continue; }
+    const mappedOwners = [...new Set(evidence.ids.map(id => String(mapping[id] || "")).filter(Boolean))];
+    // If two independent Avito identities point to different CRM users, do not guess.
+    if (profileId && (mappedOwners.length > 1 || (mappedOwners.length === 1 && mappedOwners[0] !== profileId))) {
+      conflicts++;
+      if (reassigned >= 2000) { remaining++; continue; }
+      await putDoc(sql, "avito_calls", call.id, {
+        ...call, owner_id: null, unassigned: true,
+        assignment_source: "avito_employee_identity_conflict",
+        assignment_confidence: "conflict",
+        avito_employee_evidence: evidence.ids,
+        updated_at: now
+      });
+      reassigned++;
+      continue;
+    }
     if (!profileId) {
-      if (call.owner_id && ["avito_stats_daily", "avito_employee_mapping"].includes(source)) {
-        if (reassigned >= 100) { remaining++; continue; }
+      if (call.owner_id && ["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(source)) {
+        if (reassigned >= 2000) { remaining++; continue; }
         await putDoc(sql, "avito_calls", call.id, {
           ...call, owner_id: null, unassigned: true,
           assignment_source: "avito_employee_mapping_removed",
@@ -2691,11 +3056,13 @@ async function avitoEmployeeAssign(sql, profile, input) {
       continue;
     }
     if (String(call.owner_id || "") === profileId && !call.unassigned) continue;
-    if (reassigned >= 100) { remaining++; continue; }
+    if (reassigned >= 2000) { remaining++; continue; }
     await putDoc(sql, "avito_calls", call.id, {
       ...call, owner_id: profileId, unassigned: false,
       assignment_source: "avito_employee_mapping",
       assignment_confidence: "employee_account",
+      avito_employee_id: call.avito_employee_id || employeeId,
+      avito_employee_evidence: evidence.ids,
       updated_at: now
     });
     reassigned++;
@@ -2808,7 +3175,51 @@ async function avitoApiDiagnostics(sql, profile) {
   results.push({ key: "employee_id_crosscheck", label: "Сверка employeeId статистики с корпоративным списком", ok: stats.ok, http_status: stats.status || null,
     message: "Запрос статистики: " + (stats.ok ? "успешен" : "ошибка") + ". Уникальных ID: " + statsIds.length + "; найдено в списке: " + foundIds.length + "; отсутствует: " + unknownIds.length + (unknownIds.length ? ". ID " + unknownIds.join(", ") + " не совпали со списком сотрудников; это проблема сопоставления, а не отказ API." : ". Все ID найдены.") });
 
-  results.push({ key: "employee_items", label: "Проверка объявлений по сотрудникам", ok: null, http_status: null, message: "Не запускалась: listItemsByEmployeeIdV1 требует обязательный categoryId. CRM не подставляет случайную категорию; для проверки нужен реальный categoryId объявления." });
+  const categoryFromValue = value => {
+    if (Number.isInteger(value) && value > 0) return value;
+    if (typeof value === "string" && /^\d+$/.test(value) && Number(value) > 0) return Number(value);
+    if (value && typeof value === "object") {
+      const nested = value.id ?? value.categoryId ?? value.category_id;
+      if (Number.isInteger(nested) && nested > 0) return nested;
+      if (typeof nested === "string" && /^\d+$/.test(nested) && Number(nested) > 0) return Number(nested);
+    }
+    return null;
+  };
+  let categoryId = null, categorySource = "";
+  for (const row of statsItems) {
+    categoryId = categoryFromValue(row?.categoryId ?? row?.category_id ?? row?.category);
+    if (categoryId) { categorySource = "статистика звонков"; break; }
+  }
+  let accountItems = { ok: false, status: 0, data: null };
+  if (!categoryId && userId) {
+    accountItems = await request("account_items_for_category", "Поиск реального categoryId в объявлениях аккаунта", "/core/v1/items?per_page=99&page=1&status=active");
+    const resources = accountItems.data?.resources || accountItems.data?.items || accountItems.data?.result?.resources || [];
+    for (const item of (Array.isArray(resources) ? resources : [])) {
+      categoryId = categoryFromValue(item?.categoryId ?? item?.category_id ?? item?.category);
+      if (categoryId) { categorySource = "реальное объявление аккаунта, ID " + String(item?.id || item?.itemId || ""); break; }
+    }
+  }
+  if (!categoryId && accountItems.status) {
+    results.push({ key: "account_items_for_category", label: "Поиск categoryId по реальным объявлениям аккаунта", ok: accountItems.ok, http_status: accountItems.status,
+      message: accountItems.ok ? "API ответил, но в первой странице активных объявлений не найден числовой categoryId." : "Не удалось получить собственные объявления аккаунта; categoryId будет взят только из фактических данных, случайное значение не используется." });
+  }
+  const sampleEmployeeId = employees.map(e => String(e?.employeeId ?? e?.employee_id ?? e?.id ?? "")).find(id => /^\d+$/.test(id) && id !== "0");
+  if (categoryId && sampleEmployeeId) {
+    const employeeItems = await request("employee_items", "Проверка объявлений по сотруднику (первая страница)", "/listItemsByEmployeeIdV1", "POST",
+      { employeeId: Number(sampleEmployeeId), categoryId }, employeeHeaders);
+    const data = employeeItems.data || {};
+    const itemIds = Array.isArray(data.items) ? data.items : [];
+    const hasNext = data.hasNext === true;
+    results.push({ key: "employee_items", label: "Проверка объявлений по сотрудникам", ok: employeeItems.ok, http_status: employeeItems.status || null,
+      message: employeeItems.ok
+        ? "Проверен сотрудник ID " + sampleEmployeeId + " по реальной категории ID " + categoryId + " (" + categorySource + "). Получено объявлений: " + itemIds.length + (hasNext ? "; есть следующая страница." : ".")
+        : "Запрос с реальными параметрами отклонён Avito: " + String(data?.error?.message || data?.message || "HTTP " + employeeItems.status).slice(0, 180) + ". employeeId=" + sampleEmployeeId + ", categoryId=" + categoryId + "." });
+  } else {
+    results.push({ key: "employee_items", label: "Проверка объявлений по сотрудникам", ok: null, http_status: null,
+      message: !sampleEmployeeId
+        ? "Не запускалась: Avito не вернул реальный employeeId из корпоративного списка."
+        : "Не запускалась: CRM проверила статистику и активные объявления аккаунта, но не нашла реальный числовой categoryId. Метод требует employeeId и categoryId; случайная категория не подставлялась." });
+  }
 
   const messengerChats = userId
     ? await request("messenger_chats_sample", "Проверка владельца объявления в переписках Messenger", "/messenger/v2/accounts/" + encodeURIComponent(userId) + "/chats?limit=100&offset=0")
@@ -2848,11 +3259,25 @@ async function avitoApiDiagnostics(sql, profile) {
     await putDoc(sql, "avito_view_state", "corporate_calltracking", { ...callState, id: "corporate_calltracking", last_calltracking_request_at: new Date().toISOString() });
     const rawCalls = ct.data?.calls || ct.data?.result?.calls || (Array.isArray(ct.data) ? ct.data : []), calls = Array.isArray(rawCalls) ? rawCalls : [];
     const dayMap = new Map();
+    const itemMap = new Map();
+    const diagDateKey = value => {
+      if (value == null || value === "") return "";
+      const raw = String(value).trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+      const numeric = Number(raw);
+      if (Number.isFinite(numeric) && numeric > 0) {
+        const date = new Date(numeric < 1000000000000 ? numeric * 1000 : numeric);
+        if (Number.isFinite(date.getTime())) return date.toISOString().slice(0, 10);
+      }
+      const parsed = Date.parse(raw);
+      return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : "";
+    };
     for (const row of statsItems) {
       const itemId = String(row?.itemId ?? row?.item_id ?? ""), employeeId = String(row?.employeeId ?? row?.employee_id ?? "");
       if (!itemId || itemId === "0" || !employeeId) continue;
+      if (employeeId !== "0") { if (!itemMap.has(itemId)) itemMap.set(itemId, new Set()); itemMap.get(itemId).add(employeeId); }
       for (const day of (Array.isArray(row?.days) ? row.days : [])) {
-        const date = String(day?.date || "").slice(0, 10);
+        const date = diagDateKey(day?.date);
         if (!date || Number(day?.calls || 0) <= 0) continue;
         const key = date + "|" + itemId;
         if (!dayMap.has(key)) dayMap.set(key, new Set());
@@ -2880,7 +3305,7 @@ async function avitoApiDiagnostics(sql, profile) {
       else if (phoneIds?.size > 1) phoneAmbiguous++;
       if (!itemId || itemId === "0") { noItem++; continue; }
       withItem++;
-      const date = String(call?.callTime || call?.call_time || "").slice(0, 10), ids = dayMap.get(date + "|" + itemId);
+      const date = diagDateKey(call?.callTime || call?.call_time || ""), ids = dayMap.get(date + "|" + itemId) || itemMap.get(itemId);
       if (!ids?.size) {
         noMatch++;
         if (phoneIds?.size === 1 && examples.length < 8) {
@@ -3001,31 +3426,53 @@ function avitoEmployeeIdBySellerPhone(state, sellerPhone) {
   return { employee_id: matches.size === 1 ? [...matches][0] : "", ambiguous: matches.size > 1 };
 }
 
+
+// CallTracking and calls/stats may expose different employee ID fields.
+// Keep every independent signal; never discard stats/phone IDs just because
+// the primary resolved ID was cleared after a conflict.
+function avitoCallEmployeeEvidence(call, state) {
+  const phoneMatch = avitoEmployeeIdBySellerPhone(state, call?.seller_phone || call?.sellerPhone || "");
+  const ids = [...new Set([
+    call?.avito_employee_id,
+    call?.avito_stats_employee_id,
+    call?.avito_phone_employee_id,
+    phoneMatch.employee_id
+  ].map(value => String(value || "").trim()).filter(value => /^\d+$/.test(value) && value !== "0"))];
+  return { ids, phoneMatch, ambiguous_phone: phoneMatch.ambiguous === true };
+}
+
 function avitoMessengerSellerUserId(chat) {
-  const context = chat?.context?.value || chat?.context || {};
+  // Read only seller/context fields; chat.users can include the buyer.
+  const contexts = [chat?.context?.value, chat?.context, chat?.item?.context?.value, chat?.item?.context]
+    .filter(value => value && typeof value === "object");
   const candidates = [
-    context?.user_id, context?.userId,
-    chat?.item?.user_id, chat?.item?.userId,
-    chat?.context?.user_id, chat?.context?.userId
+    chat?.seller_user_id, chat?.sellerUserId,
+    chat?.item?.seller_user_id, chat?.item?.sellerUserId,
+    chat?.item?.user_id, chat?.item?.userId
   ];
+  for (const context of contexts) candidates.push(
+    context?.seller_user_id, context?.sellerUserId, context?.user_id, context?.userId,
+    context?.item?.seller_user_id, context?.item?.sellerUserId,
+    context?.item?.user_id, context?.item?.userId
+  );
   for (const candidate of candidates) {
     const id = String(candidate ?? "").trim();
     if (/^\d+$/.test(id) && id !== "0") return id;
   }
   return "";
 }
-
 function avitoMessengerResolveOwner(chat, state, owners, assignmentDoc) {
   const chatId = String(chat?.id || chat?.chat_id || "");
   const itemId = avitoMessengerItemId(chat);
   const sellerUserId = avitoMessengerSellerUserId(chat);
   const manualChatOwner = String(assignmentDoc?.chat_owner_map?.[chatId] || "");
-  const employeeMap = state?.employee_profile_map || {};
-  const employeeOwner = sellerUserId ? String(employeeMap[sellerUserId] || "") : "";
+  // Messenger context user_id is an Avito account/user identifier, not guaranteed to be
+  // the hierarchy employeeId. Never compare those namespaces directly.
+  const verifiedSellerOwner = sellerUserId ? String(state?.messenger_seller_profile_map?.[sellerUserId] || "") : "";
   const itemOwner = itemId ? String(owners.get(itemId) || "") : "";
-  const ownerId = manualChatOwner || employeeOwner || itemOwner || "";
+  const ownerId = manualChatOwner || verifiedSellerOwner || itemOwner || "";
   const ownerSource = manualChatOwner ? "manual_chat"
-    : employeeOwner ? "avito_chat_seller_user_id"
+    : verifiedSellerOwner ? "verified_seller_account_map"
     : itemOwner ? "item_owner_map"
     : "unresolved";
   return { chatId, itemId, sellerUserId, ownerId, ownerSource };
@@ -3060,7 +3507,8 @@ async function avitoMessengerOwnerMap(sql, state) {
   const byItem = new Map();
   for (const call of calls) {
     const itemId = String(call.ad_id || "");
-    const ownerId = String(call.owner_id || "");
+    const employeeId = String(call.avito_employee_id || call.avito_stats_employee_id || call.avito_phone_employee_id || "");
+    const ownerId = String(call.owner_id || state?.employee_profile_map?.[employeeId] || "");
     if (!itemId || !ownerId) continue;
     if (!byItem.has(itemId)) byItem.set(itemId, new Set());
     byItem.get(itemId).add(ownerId);
@@ -3098,8 +3546,12 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
   const seenAt = Number(seenDoc?.seen_at || 0);
   const assignmentDoc = await getDoc(sql, "avito_view_state", "messenger_assignments") || { chat_owner_map: {} };
   const chats = [];
-  for (let offset = 0; offset < 1000; offset += 100) {
-    const data = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=100&offset=" + offset);
+  const pageSize = Math.max(1, Math.min(100, Number(input.limit) || 100));
+  const startOffset = Math.max(0, Math.min(10000, Number(input.offset) || 0));
+  let nextOffset = startOffset, hasMore = false;
+  const maxOffset = input.summary_only === true ? startOffset + pageSize : startOffset + 1000;
+  for (let offset = startOffset; offset < maxOffset; offset += pageSize) {
+    const data = await avitoMessengerRequest(auth, "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=" + pageSize + "&offset=" + offset);
     const rows = data?.chats || data?.items || data?.result?.chats || data?.result?.items || data?.result || [];
     if (!Array.isArray(rows) || !rows.length) break;
     for (const chat of rows) {
@@ -3138,7 +3590,14 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
         chat_type: String(chat?.type || chat?.chat_type || "u2i")
       });
     }
-    if (input.summary_only === true || rows.length < 100) break;
+    if (rows.length === pageSize) {
+      nextOffset = offset + rows.length;
+      hasMore = nextOffset < 10000;
+    } else {
+      hasMore = false;
+      nextOffset = 0;
+    }
+    if (input.summary_only === true || rows.length < pageSize) break;
   }
   const profiles = await getCollection(sql, "profiles");
   const profileNames = new Map(profiles.map(p => [String(p.id), String(p.full_name || p.email || p.id)]));
@@ -3147,7 +3606,7 @@ async function avitoMessengerListChats(sql, profile, input = {}) {
   const unanswered = chats.filter(chat => chat.requires_reply);
   const personalDoc = await getDoc(sql, "avito_view_state", "messenger_personal_templates_" + String(profile.id));
   return {
-    ok: true, chats, total: chats.length, unanswered_count: unanswered.length,
+    ok: true, chats, total: chats.length, has_more: hasMore, next_offset: hasMore ? nextOffset : 0, unanswered_count: unanswered.length,
     unassigned_count: chats.filter(chat => !chat.owner_id).length,
     new_unread_count: chats.filter(chat => chat.has_new_message).length,
     can_view_all: isLeader(profile),
@@ -3209,9 +3668,11 @@ async function avitoMessengerSyncMessages(sql, profile, input = {}) {
   const syncState = await getDoc(sql, "avito_view_state", syncId) || { id: syncId };
   const now = Date.now();
   if (!fullHistory && Number(syncState.auto_lock_until || 0) > now) return { ok: true, skipped: true, new_messages: 0, changed_chat_ids: [] };
-  if (!fullHistory) await putDoc(sql, "avito_view_state", syncId, { ...syncState, id: syncId, auto_lock_until: now + 15000 });
+  if (!fullHistory) await putDoc(sql, "avito_view_state", syncId, { ...syncState, id: syncId, auto_lock_until: now + 90000 });
   try {
-    const listed = await avitoMessengerListChats(sql, profile, {});
+    const cursorKey = fullHistory ? "history_chat_offset" : "auto_chat_offset";
+    const chatOffset = Number(syncState[cursorKey] || 0);
+    const listed = await avitoMessengerListChats(sql, profile, { summary_only: true, limit: 20, offset: chatOffset });
     const auth = await avitoMessengerCredentials(profile);
     const clearedAt = fullHistory ? 0 : Number(syncState.history_cleared_at || 0);
     let newMessages = 0;
@@ -3256,8 +3717,17 @@ async function avitoMessengerSyncMessages(sql, profile, input = {}) {
         changedChatIds.push(chatId);
       }
     }
-    await putDoc(sql, "avito_view_state", syncId, { ...syncState, id: syncId, auto_lock_until: 0, last_sync_at: new Date().toISOString(), history_cleared_at: fullHistory ? 0 : Number(syncState.history_cleared_at || 0), last_imported_messages: newMessages });
-    return { ok: true, new_messages: newMessages, changed_chat_ids: changedChatIds, chats_checked: (listed.chats || []).length, full_history: fullHistory };
+    await putDoc(sql, "avito_view_state", syncId, {
+      ...syncState, id: syncId, auto_lock_until: 0, last_sync_at: new Date().toISOString(),
+      history_cleared_at: fullHistory ? 0 : Number(syncState.history_cleared_at || 0),
+      last_imported_messages: newMessages,
+      [cursorKey]: listed.has_more ? Number(listed.next_offset || 0) : 0
+    });
+    return {
+      ok: true, new_messages: newMessages, changed_chat_ids: changedChatIds,
+      chats_checked: (listed.chats || []).length, full_history: fullHistory,
+      has_more_chats: !!listed.has_more, next_chat_offset: listed.has_more ? Number(listed.next_offset || 0) : 0
+    };
   } catch (error) {
     const latest = await getDoc(sql, "avito_view_state", syncId) || syncState;
     await putDoc(sql, "avito_view_state", syncId, { ...latest, id: syncId, auto_lock_until: 0 });
@@ -3349,6 +3819,85 @@ async function avitoMessengerSaveTemplates(sql, profile, input) {
 }
 
 
+
+async function avitoMessengerAccountMapGet(sql, profile) {
+  if (!isLeader(profile)) throw httpError("Настраивать аккаунты Avito может только руководитель или БОСС.", 403);
+  const auth = await avitoMessengerCredentials(profile);
+  const state = await avitoMessengerState(sql);
+  const counts = new Map();
+  let scannedChats = 0, unidentifiedChats = 0, offset = 0, scanLimitReached = false;
+  const pageSize = 100, maxChats = 10000;
+  while (offset < maxChats) {
+    const data = await avitoMessengerRequest(auth,
+      "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=" + pageSize + "&offset=" + offset);
+    const rows = data?.chats || data?.items || data?.result?.chats || data?.result?.items || data?.result || [];
+    if (!Array.isArray(rows) || !rows.length) break;
+    scannedChats += rows.length;
+    for (const chat of rows) {
+      const sellerId = avitoMessengerSellerUserId(chat), itemId = avitoMessengerItemId(chat);
+      if (!sellerId) { unidentifiedChats++; continue; }
+      if (!counts.has(sellerId)) counts.set(sellerId, {
+        seller_user_id: sellerId, chats_count: 0, sample_item_ids: new Set(), sample_chat_ids: new Set()
+      });
+      const row = counts.get(sellerId);
+      row.chats_count++;
+      if (itemId && row.sample_item_ids.size < 10) row.sample_item_ids.add(itemId);
+      const chatId = String(chat?.id || chat?.chat_id || "");
+      if (chatId && row.sample_chat_ids.size < 5) row.sample_chat_ids.add(chatId);
+    }
+    offset += rows.length;
+    if (rows.length < pageSize) break;
+    if (offset >= maxChats) scanLimitReached = true;
+  }
+  const profiles = await getCollection(sql, "profiles");
+  const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role))
+    .map(p => ({ id: String(p.id), name: String(p.full_name || p.email || p.id), role: String(p.role) }));
+  const mapping = state.messenger_seller_profile_map || {};
+  const accounts = [...counts.values()].map(row => ({
+    seller_user_id: row.seller_user_id, id_kind: "seller_user_id",
+    classification: mapping[row.seller_user_id] ? "mapped_by_admin" : "unverified",
+    chats_count: row.chats_count, sample_item_ids: [...row.sample_item_ids],
+    sample_chat_ids: [...row.sample_chat_ids], profile_id: String(mapping[row.seller_user_id] || "")
+  })).sort((a,b) => b.chats_count-a.chats_count);
+  return {
+    ok: true, scanned_chats: scannedChats, unidentified_chats: unidentifiedChats,
+    scan_limit_reached: scanLimitReached, accounts, profiles: activeProfiles,
+    mapped_count: Object.values(mapping).filter(Boolean).length,
+    warning: "Это seller_user_id из контекста переписки, а не employeeId из CallTracking. Тип аккаунта не угадывается: пока принадлежность не подтверждена, ID остаётся неопределённым. Общий корпоративный аккаунт нельзя назначать одному менеджеру."
+  };
+}
+async function avitoMessengerAccountMapSave(sql, profile, input) {
+  if (!isLeader(profile)) throw httpError("Настраивать аккаунты Avito может только руководитель или БОСС.", 403);
+  const rows = Array.isArray(input.mappings) ? input.mappings : [];
+  if (!rows.length) throw httpError("Нет изменений для сохранения.", 400);
+  const profiles = await getCollection(sql, "profiles");
+  const activeIds = new Set(profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role)).map(p => String(p.id)));
+  const state = await avitoMessengerState(sql);
+  const mapping = { ...(state.messenger_seller_profile_map || {}) };
+  const changed = [];
+  for (const row of rows.slice(0, 200)) {
+    const sellerId = String(row?.seller_user_id || "").trim();
+    const profileId = String(row?.profile_id || "").trim();
+    if (!/^\d+$/.test(sellerId) || sellerId === "0") throw httpError("Некорректный Avito account ID.", 400);
+    if (profileId && !activeIds.has(profileId)) throw httpError("Выбранный профиль CRM не существует или неактивен.", 400);
+    if (profileId) mapping[sellerId] = profileId;
+    else delete mapping[sellerId];
+    changed.push(sellerId);
+  }
+  await putDoc(sql, "avito_view_state", "corporate_calltracking", {
+    ...state, id: "corporate_calltracking", messenger_seller_profile_map: mapping,
+    messenger_seller_profile_map_updated_at: new Date().toISOString(),
+    messenger_seller_profile_map_updated_by: String(profile.id)
+  });
+  await addRecord(sql, "audit_log", {
+    entity_type: "avito_messenger_account_map", entity_id: "corporate_calltracking", action: "update",
+    actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
+    details: "Обновлены прямые привязки Avito seller account ID к профилям CRM. Изменено ID: " + changed.length + "."
+  });
+  return { ok: true, changed_count: changed.length, mapped_count: Object.values(mapping).filter(Boolean).length,
+    message: "Привязки аккаунтов Avito сохранены. Новые обращения будут учитывать эти назначения при следующем обновлении списка чатов." };
+}
+
 async function avitoMessengerAssignChat(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("Назначать переписки может только БОСС и руководитель.", 403);
   const chatId = String(input.chat_id || "");
@@ -3422,10 +3971,22 @@ export async function handler(event) {
 
     const timerInput = parseTimerEvent(event);
     const input = timerInput || parseBody(event);
+    // Accept older client payload keys and aliases during staged frontend/backend deployment.
+    if (!input.op) input.op = String(input.action || input.command || "").trim();
+    const operationAliases = {
+      avito_move_employee_to_unknown: "avito_employee_move_unknown",
+      avito_employee_to_unknown: "avito_employee_move_unknown",
+      avito_move_to_unknown: "avito_employee_move_unknown",
+      avito_assign_employee: "avito_employee_assign",
+      avito_items_sync: "avito_employee_items_sync",
+      avito_employee_items: "avito_employee_items_sync",
+      avito_clear_calls: "avito_calls_clear"
+    };
+    if (operationAliases[input.op]) input.op = operationAliases[input.op];
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
-      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-21-commercial-push-1" }, event);
+      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-sync-hotfix-2" }, event);
     }
 
     const { sql } = await getDb();
@@ -3475,6 +4036,8 @@ export async function handler(event) {
 
     const profile = await requireProfile(sql, user);
     if (input.op === "me") return response(200, { user: { id: user.id, email: profile.email }, profile: profileView(profile) }, event);
+    if (input.op === "avito_messenger_account_map_get") return response(200, await avitoMessengerAccountMapGet(sql, profile), event);
+    if (input.op === "avito_messenger_account_map_save") return response(200, await avitoMessengerAccountMapSave(sql, profile, input), event);
     if (input.op === "avito_messenger_chats") return response(200, await avitoMessengerListChats(sql, profile, input), event);
     if (input.op === "avito_messenger_messages") return response(200, await avitoMessengerGetMessages(sql, profile, input), event);
     if (input.op === "avito_messenger_send") return response(200, await avitoMessengerSendMessage(sql, profile, input), event);
@@ -3489,6 +4052,10 @@ export async function handler(event) {
     if (input.op === "avito_connection_check") return response(200, await avitoApiConnectionCheck(sql, profile), event);
     if (input.op === "avito_api_diagnostics") return response(200, await avitoApiDiagnostics(sql, profile), event);
     if (input.op === "avito_employees_get") return response(200, await avitoEmployeesGet(sql, profile), event);
+    if (input.op === "avito_unknown_employee_ids_get") return response(200, await avitoUnknownEmployeeIdsGet(sql, profile), event);
+    if (input.op === "avito_employee_items_sync") return response(200, await avitoEmployeeItemsSync(sql, profile), event);
+    if (input.op === "avito_data_audit") return response(200, await avitoDataAudit(sql, profile), event);
+    if (input.op === "avito_employee_move_unknown") return response(200, await avitoEmployeeMoveToUnknown(sql, profile, input), event);
     if (input.op === "avito_employee_map_save") return response(200, await avitoEmployeeMapSave(sql, profile, input), event);
     if (input.op === "avito_employee_assign") return response(200, await avitoEmployeeAssign(sql, profile, input), event);
     if (input.op === "avito_settings_get") return response(200, await avitoSettingsGet(sql, profile), event);
@@ -3534,7 +4101,7 @@ export async function handler(event) {
     if (input.op === "set") return response(200, await setDocument(sql, profile, user, input), event);
     if (input.op === "del") return response(200, await deleteDocument(sql, profile, user, input), event);
 
-    return response(400, { error: "Неизвестная операция." }, event);
+    return response(400, { error: "Неизвестная операция: " + String(input.op || "(не задана)").slice(0, 80) }, event);
   } catch (error) {
     console.error("Legendiz CRM function error:", error);
     return response(error?.statusCode || 500, { error: error?.message || String(error) }, event);
