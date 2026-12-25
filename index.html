@@ -1094,7 +1094,8 @@ async function runAvitoFullSync(){
    const ownership=await ydbCall({op:'avito_employee_items_sync'});
    report.push('Объявления сотрудников: найдено '+Number(ownership.items_found||0)+', привязано '+Number(ownership.mapped_items||0)+', неоднозначных '+Number(ownership.ambiguous_items||0)+(ownership.warning?' · '+ownership.warning:''));
   }catch(error){report.push('Объявления сотрудников: ошибка — '+(error.message||error));}
-  try{await loadAvito();}catch{}
+  const syncState=await loadAvito();
+  if(!syncState.ok)throw new Error('Не удалось проверить сохранённый прогресс звонков. Синхронизация остановлена, чтобы не создать новый период поверх незавершённого импорта.');
   step('3/4 · Синхронизируем звонки Avito…');
   try{
    let payload={op:'avito_calltracking_sync'};
@@ -1201,7 +1202,15 @@ async function moveAvitoEmployeeToUnknown(employeeId){
  const buttons=document.querySelectorAll('#avitoEmployeeMapping button.avito-move-unknown');
  buttons.forEach(button=>{if(button.getAttribute('onclick')?.includes(employeeId))button.disabled=true;});
  try{
-  await ydbCall({op:'avito_employee_move_unknown',employee_id:String(employeeId)});
+  try {
+   await ydbCall({op:'avito_employee_move_unknown',employee_id:String(employeeId)});
+  } catch (requestError) {
+   const message=String(requestError?.message||requestError);
+   if(/неизвестн(ая|ую) операц|неизвестн(ая|ую) команд|unknown operation|unknown command/i.test(message)){
+    throw new Error('Опубликованная Cloud Function не поддерживает перенос ID в неопределённые. Обновите backend-файл index.js.txt из последнего PR в Yandex Cloud и повторите. Сам ID и его назначения не изменены.');
+   }
+   throw requestError;
+  }
   avitoEmployees=avitoEmployees.filter(item=>String(item.employee_id)!==String(employeeId));
   renderAvitoEmployeeMapping();
   await loadAvitoUnknownIds();
@@ -1367,10 +1376,9 @@ function renderAvitoCallWindow(){
  body.innerHTML=filtered.length?filtered.map(c=>'<tr class="'+(c.status==='missed'?'avito-call-missed':'avito-call-answered')+'"><td>'+esc(c.occurred_at?new Date(c.occurred_at).toLocaleString('ru-RU'):'—')+'</td><td><strong>'+esc(c.phone||'—')+'</strong></td><td>'+(c.ad_url||c.ad_link?'<a href="'+esc(c.ad_url||c.ad_link)+'" target="_blank" rel="noopener">Открыть объявление</a>':esc(c.ad_title||'—'))+'</td><td>'+esc(c.owner_name||'Нераспределённый звонок')+'</td><td><span class="avito-call-status '+(c.status==='missed'?'missed':'answered')+'">'+(c.status==='missed'?'Пропущен':'Отвечен')+'</span></td><td>'+((Number(c.repeat_count)||0)+1)+'</td><td>'+(avitoData.can_view_all&&!c.owner_id?'<button onclick="openAvitoAssign(\''+esc(c.id)+'\')">Назначить</button>':(!c.lead_id&&!c.converted_at?'<button class="primary" onclick="openAvitoConvert(\''+esc(c.id)+'\')">Создать заявку</button>':'<span class="avito-call-done">Заявка создана</span>'))+'</td></tr>').join(''):'<tr><td colspan="7"><div class="empty">По выбранным условиям звонков нет.</div></td></tr>';
 }
 async function clearAvitoCalls(){
- if(!avitoData.can_view_all){alert('Очистка доступна только руководителю и БОСС.');return;}
+ if(!isAdmin()){alert('Очистка доступна только руководителю и БОСС.');return;}
  const count=Number((avitoData.calls||[]).length||0);
- if(!count){const status=$('avitoCallsClearStatus');if(status)status.textContent='История уже пуста.';return;}
- if(!confirm('Удалить из CRM все '+count+' загруженных звонков Avito?\n\nБудут удалены только записи журнала звонков. Клиенты, заявки, сотрудники, сопоставления и настройки Avito сохранятся. После очистки новая история не загрузится сама — её можно будет загрузить отдельно.'))return;
+ if(!confirm('Удалить из CRM все загруженные звонки Avito'+(count?' ('+count+' в текущем списке)':'')+'?\n\nБудут удалены только записи журнала звонков. Клиенты, заявки, сотрудники, сопоставления и настройки Avito сохранятся. После очистки новую историю можно будет загрузить отдельно.'))return;
  const btn=$('avitoCallsClearBtn'),status=$('avitoCallsClearStatus');
  if(btn){btn.disabled=true;btn.textContent='Удаляем историю…';}
  if(status)status.textContent='Запрос на удаление отправлен. Дождитесь подтверждения сервера…';
