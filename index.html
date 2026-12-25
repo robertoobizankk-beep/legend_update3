@@ -1129,8 +1129,8 @@ async function runAvitoFullSync(){
     totalNewMessages+=Number(messages.new_messages||0);
     if(status)status.textContent='4/4 · Переписки: проверено '+totalChatsChecked+' чатов, новых сообщений '+totalNewMessages+'.';
    }while(messages.has_more_chats&&chatBatches<3);
-   await loadAvitoMessenger(true);
    report.push('Сообщения: проверено чатов '+totalChatsChecked+', новых сообщений '+totalNewMessages+(messages.has_more_chats?' · Остались следующие порции; продолжите синхронизацию':'')+'.');
+   try{await loadAvitoMessenger(true);}catch(refreshError){report.push('Список переписок сохранён, но экран не обновился: '+(refreshError.message||refreshError));}
   }catch(error){report.push('Сообщения: ошибка — '+(error.message||error));}
 
   const refreshResult=await loadAvito();
