@@ -2330,25 +2330,34 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
       const callTime = String(item?.callTime || item?.call_time || item?.created_at || now.toISOString());
       const dateKey = avitoDateKey(callTime);
       const itemKey = itemId == null ? "" : String(itemId);
-      const employeeIds = itemKey ? (dayEmployeeMap.get(dateKey + "|" + itemKey) || itemEmployeeMap.get(itemKey)) : null;
-      const statsEmployeeId = employeeIds && employeeIds.size === 1 && !employeeIds.has("0")
-        ? [...employeeIds][0] : null;
-      // CallTracking returns sellerPhone; Accounts Hierarchy returns each employee's phones.
-      // Prefer this direct call-level identity when it uniquely identifies one employee.
+      const dailyIds = new Set([...(itemKey ? (dayEmployeeMap.get(dateKey + "|" + itemKey) || []) : [])]
+        .map(value => String(value || "")).filter(value => /^\d+$/.test(value) && value !== "0"));
+      const itemIdsForEmployee = new Set([...(itemKey ? (itemEmployeeMap.get(itemKey) || []) : [])]
+        .map(value => String(value || "")).filter(value => /^\d+$/.test(value) && value !== "0"));
+      // A daily row with employeeId=0 is not evidence and must not mask item-level stats.
+      const statsCandidates = dailyIds.size === 1 ? dailyIds : itemIdsForEmployee;
+      const statsEmployeeId = statsCandidates.size === 1 ? [...statsCandidates][0] : null;
+      // CallTracking seller phone is an independent identity signal.
       const phoneMatch = avitoEmployeeIdBySellerPhone(state, item?.sellerPhone || item?.seller_phone || "");
       const phoneEmployeeId = phoneMatch.employee_id || null;
-      const employeeIdMismatch = !!(phoneEmployeeId && statsEmployeeId && phoneEmployeeId !== statsEmployeeId);
-      const resolvedEmployeeId = employeeIdMismatch ? null : (phoneEmployeeId || statsEmployeeId);
-      const resolvedOwnerId = resolvedEmployeeId ? String(crmEmployeeMap[resolvedEmployeeId] || "") : "";
+      const evidenceIds = [...new Set([...dailyIds, ...itemIdsForEmployee, ...(phoneEmployeeId ? [phoneEmployeeId] : [])])];
+      const mappedEvidence = [...new Set(evidenceIds.map(id => String(crmEmployeeMap[id] || "")).filter(Boolean))];
+      const employeeIdMismatch = mappedEvidence.length > 1;
+      const resolvedOwnerId = mappedEvidence.length === 1 ? mappedEvidence[0] : "";
+      const resolvedEmployeeId = resolvedOwnerId
+        ? (evidenceIds.find(id => String(crmEmployeeMap[id] || "") === resolvedOwnerId) || "")
+        : "";
       if (employeeIdMismatch) {
         const mismatches = new Set(progress.employee_id_mismatches || []);
-        mismatches.add(statsEmployeeId + " / " + phoneEmployeeId);
+        mismatches.add(evidenceIds.join(" / "));
         progress.employee_id_mismatches = [...mismatches];
       }
-      if (resolvedEmployeeId && !resolvedOwnerId) {
-        const unmapped = new Set(progress.unmapped_employee_ids || []);
-        unmapped.add(resolvedEmployeeId);
-        progress.unmapped_employee_ids = [...unmapped];
+      for (const evidenceId of evidenceIds) {
+        if (!crmEmployeeMap[evidenceId]) {
+          const unmapped = new Set(progress.unmapped_employee_ids || []);
+          unmapped.add(evidenceId);
+          progress.unmapped_employee_ids = [...unmapped];
+        }
       }
       const oldManual = existing?.owner_id && !["avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone", "avito_employee_identity_conflict"].includes(existing?.assignment_source);
       const manualAd = itemId == null ? null : manualAdMap[String(itemId)];
