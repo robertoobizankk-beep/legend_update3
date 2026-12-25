@@ -1185,7 +1185,7 @@ async function loadAvitoUnknownIds(){
   if(!host)return;
   if(!ids.length){host.innerHTML='<p class="muted">Неопределённых ID нет. Все обнаруженные ID присутствуют в официальном списке сотрудников Avito.</p>';return;}
   const options='<option value="">Не сопоставлен</option>'+avitoEmployeeProfiles.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(roleLabel(p.role))+(p.email?' · '+esc(p.email):'')+'</option>').join('');
-  host.innerHTML=ids.map(item=>'<div class="avito-account"><strong>'+esc(item.employee_name||'Неопределённый Avito ID: '+item.employee_id)+'</strong><div class="muted">Avito ID: '+esc(item.employee_id)+(item.manually_moved?' · Перемещён вручную':'')+' · Звонков в CRM: '+Number(item.calls_count||0)+(item.last_call_at?' · Последний звонок: '+esc(item.last_call_at):'')+(item.mapped_profile_name?' · Сейчас закреплён за: '+esc(item.mapped_profile_name):' · Не сопоставлен')+'</div><label>Закрепить за сотрудником CRM</label><select id="avitoUnknownMap_'+esc(item.employee_id)+'">'+options+'</select><div class="avito-account-actions"><button class="primary" id="avitoUnknownAssign_'+esc(item.employee_id)+'" onclick="assignUnknownAvitoEmployee(\''+esc(item.employee_id)+'\')">Назначить ID</button></div></div>').join('');
+  host.innerHTML=ids.map(item=>'<div class="avito-account"><strong>'+esc(item.employee_name||'Неопределённый Avito ID: '+item.employee_id)+'</strong><div class="muted">ID сотрудника Avito (статистика/звонки): '+esc(item.employee_id)+(item.manually_moved?' · Перемещён вручную':'')+' · Звонков в CRM: '+Number(item.calls_count||0)+(item.last_call_at?' · Последний звонок: '+esc(item.last_call_at):'')+(item.mapped_profile_name?' · Сейчас закреплён за: '+esc(item.mapped_profile_name):' · Не сопоставлен')+'</div><label>Закрепить за сотрудником CRM</label><select id="avitoUnknownMap_'+esc(item.employee_id)+'">'+options+'</select><div class="avito-account-actions"><button class="primary" id="avitoUnknownAssign_'+esc(item.employee_id)+'" onclick="assignUnknownAvitoEmployee(\''+esc(item.employee_id)+'\')">Назначить ID</button></div></div>').join('');
   for(const item of ids){const el=$('avitoUnknownMap_'+item.employee_id);if(el)el.value=item.mapped_profile_id||'';}
  }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить неопределённые ID: '+esc(error.message||error)+'</p>';}
  finally{if(btn)btn.disabled=false;}
@@ -1244,7 +1244,7 @@ async function loadAvitoAccountMappings(){
   const result=await ydbCall({op:'avito_messenger_account_map_get'});
   avitoSellerAccounts=result.accounts||[];avitoAccountProfiles=result.profiles||[];
   renderAvitoAccountMappings();
-  if(status)status.textContent='Проверено чатов: '+Number(result.scanned_chats||0)+'. Найдено идентификаторов аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+'.';
+  if(status)status.textContent='Отдельный список seller_user_id (не employeeId). Проверено чатов: '+Number(result.scanned_chats||0)+'. Без seller_user_id: '+Number(result.unidentified_chats||0)+'. Найдено аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+(result.scan_limit_reached?' · Достигнут лимит просмотра 10 000 чатов.':'');
   const warning=$('avitoAccountMapWarning');if(warning)warning.textContent=result.warning||'Проверяйте принадлежность аккаунта перед назначением.';
   const save=$('avitoAccountMapSaveBtn');if(save)save.disabled=!avitoSellerAccounts.length;
  }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить аккаунты: '+esc(error.message||error)+'</p>';}
@@ -1254,7 +1254,7 @@ function renderAvitoAccountMappings(){
  const host=$('avitoAccountMappingList');if(!host)return;
  if(!avitoSellerAccounts.length){host.innerHTML='<p class="muted">В просмотренных чатах не найден seller_user_id.</p>';return;}
  const options='<option value="">Не привязывать / оставить неопределённым</option>'+avitoAccountProfiles.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(roleLabel(p.role))+'</option>').join('');
- host.innerHTML=avitoSellerAccounts.map(a=>'<div class="avito-account"><strong>Avito account ID: '+esc(a.seller_user_id)+'</strong><div class="muted">Чатов с этим ID: '+Number(a.chats_count||0)+(a.sample_item_ids?.length?' · Примеры объявлений: '+esc(a.sample_item_ids.join(', ')):'')+'</div><label>Привязать к сотруднику CRM</label><select id="avitoAccountMap_'+esc(a.seller_user_id)+'">'+options+'</select></div>').join('');
+ host.innerHTML=avitoSellerAccounts.map(a=>'<div class="avito-account"><strong>Avito seller_user_id: '+esc(a.seller_user_id)+'</strong><div class="muted">Тип ID: аккаунт продавца (не ID сотрудника CallTracking) · Статус: '+(a.profile_id?'привязан вручную':'не подтверждён / не распределён')+' · Чатов: '+Number(a.chats_count||0)+(a.sample_item_ids?.length?' · Объявления: '+esc(a.sample_item_ids.join(', ')):'')+(a.sample_chat_ids?.length?' · Примеры чатов: '+esc(a.sample_chat_ids.join(', ')):'')+'</div><label>Привязать к сотруднику CRM только после проверки принадлежности</label><select id="avitoAccountMap_'+esc(a.seller_user_id)+'">'+options+'</select></div>').join('');
  for(const a of avitoSellerAccounts){const el=$('avitoAccountMap_'+a.seller_user_id);if(el)el.value=a.profile_id||'';}
 }
 async function saveAvitoAccountMappings(){
