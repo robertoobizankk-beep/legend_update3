@@ -428,7 +428,11 @@ th,td{padding:10px 9px}
 <section class="avito-section" id="avitoEmployeeMappingSection">
 <div class="avito-section-heading"><div><h2>Сотрудники Avito и CRM</h2><p>Закрепите аккаунт сотрудника Avito за профилем CRM. После назначения звонки, которые Avito относит к этому сотруднику, будут автоматически попадать назначенному менеджеру.</p></div><button id="avitoEmployeesLoadBtn" onclick="loadAvitoEmployees()">Загрузить сотрудников Avito</button></div>
 <div id="avitoEmployeeMapping" class="avito-account-list"><p class="muted">Нажмите «Загрузить сотрудников Avito», чтобы получить список.</p></div>
-<div class="avito-account-actions"><button id="avitoEmployeeMappingSaveBtn" class="primary" onclick="saveAvitoEmployeeMapping()" disabled>Сохранить сопоставление</button></div>
+<div class="avito-account-actions"><button id="avitoEmployeeMappingSaveBtn" class="primary" onclick="saveAvitoEmployeeMapping()" disabled>Сохранить сопоставление</button><button id="avitoUnknownIdsToggleBtn" onclick="toggleAvitoUnknownIds()">Неопределённые ID</button></div>
+<div id="avitoUnknownIdsPanel" class="avito-section hidden" style="margin-top:12px">
+ <div class="avito-section-heading"><div><h3>Неопределённые ID Avito</h3><p>Здесь отдельно отображаются ID из статистики и звонков, которых нет в официальном списке сотрудников Avito. Они не смешиваются с основным списком.</p></div><button id="avitoUnknownIdsReloadBtn" onclick="loadAvitoUnknownIds()">↻ Обновить список</button></div>
+ <div id="avitoUnknownIdsList" class="avito-account-list"><p class="muted">Нажмите «Неопределённые ID», чтобы загрузить список.</p></div>
+</div>
 </section>
 <section class="avito-section" id="avitoMessengerSection">
 <div class="avito-section-heading"><div><h2>Сообщения Avito</h2><p>Переписки клиентов из корпоративного аккаунта. Доступ распределяется по ответственному за объявление.</p></div><button onclick="loadAvitoMessenger()">↻ Обновить</button></div>
@@ -1097,6 +1101,49 @@ async function runAvitoHistoryImport(){
  if(from_date>to_date){alert('Дата начала не может быть позже даты окончания.');return;}
  await runAvitoCallTracking('sync',{from_date,to_date});
 }
+async function toggleAvitoUnknownIds(){
+ const panel=$('avitoUnknownIdsPanel');if(!panel)return;
+ const opening=panel.classList.contains('hidden');
+ panel.classList.toggle('hidden',!opening);
+ if(opening)await loadAvitoUnknownIds();
+}
+async function loadAvitoUnknownIds(){
+ const host=$('avitoUnknownIdsList'),btn=$('avitoUnknownIdsReloadBtn');
+ if(host)host.innerHTML='<p class="muted">Загружаем неопределённые ID…</p>';
+ if(btn)btn.disabled=true;
+ try{
+  const result=await ydbCall({op:'avito_unknown_employee_ids_get'});
+  const ids=result.ids||[];
+  const toggle=$('avitoUnknownIdsToggleBtn');
+  if(toggle)toggle.textContent='Неопределённые ID ('+ids.length+')';
+  if(!host)return;
+  if(!ids.length){host.innerHTML='<p class="muted">Неопределённых ID нет. Все обнаруженные ID присутствуют в официальном списке сотрудников Avito.</p>';return;}
+  const options='<option value="">Не сопоставлен</option>'+avitoEmployeeProfiles.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(roleLabel(p.role))+(p.email?' · '+esc(p.email):'')+'</option>').join('');
+  host.innerHTML=ids.map(item=>'<div class="avito-account"><strong>Неопределённый Avito ID: '+esc(item.employee_id)+'</strong><div class="muted">Звонков в CRM: '+Number(item.calls_count||0)+(item.last_call_at?' · Последний звонок: '+esc(item.last_call_at):'')+(item.mapped_profile_name?' · Сейчас закреплён за: '+esc(item.mapped_profile_name):' · Не сопоставлен')+'</div><label>Закрепить за сотрудником CRM</label><select id="avitoUnknownMap_'+esc(item.employee_id)+'">'+options+'</select><div class="avito-account-actions"><button class="primary" id="avitoUnknownAssign_'+esc(item.employee_id)+'" onclick="assignUnknownAvitoEmployee(\''+esc(item.employee_id)+'\')">Назначить ID</button></div></div>').join('');
+  for(const item of ids){const el=$('avitoUnknownMap_'+item.employee_id);if(el)el.value=item.mapped_profile_id||'';}
+ }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить неопределённые ID: '+esc(error.message||error)+'</p>';}
+ finally{if(btn)btn.disabled=false;}
+}
+async function assignUnknownAvitoEmployee(employeeId){
+ const profile_id=$('avitoUnknownMap_'+employeeId)?.value||'';
+ if(!profile_id){alert('Выберите сотрудника CRM.');return;}
+ const btn=$('avitoUnknownAssign_'+employeeId);if(btn){btn.disabled=true;btn.textContent='Назначаем…';}
+ try{
+  let result=await ydbCall({op:'avito_employee_assign',employee_id:employeeId,profile_id});
+  let reassigned=result.reassigned_count||0,loops=0;
+  while(result.remaining_count>0&&loops<20){
+   loops++;
+   if(btn)btn.textContent='Распределяем звонки…';
+   result=await ydbCall({op:'avito_employee_assign',employee_id:employeeId,profile_id});
+   reassigned+=result.reassigned_count||0;
+  }
+  await loadAvitoUnknownIds();
+  await loadAvito();
+  alert((result.message||'Неопределённый ID сопоставлен.')+' Переназначено звонков: '+reassigned+'.'+(result.remaining_count?' Остались необработанные записи: '+result.remaining_count+'.':''));
+ }catch(error){alert(error.message||'Не удалось сопоставить ID.');}
+ finally{if(btn){btn.disabled=false;btn.textContent='Назначить ID';}}
+}
+
 async function loadAvitoEmployees(){
  const btn=$('avitoEmployeesLoadBtn');if(btn)btn.disabled=true;
  try{
