@@ -2658,6 +2658,8 @@ async function avitoUnknownEmployeeIdsGet(sql, profile) {
     const ownerId = String(mapping[employeeId] || "");
     const owner = ownerId ? profileById.get(ownerId) : null;
     return {
+      id_kind: "employee_id",
+      source: "avito_calls_and_employee_stats",
       employee_id: employeeId,
       employee_name: String(rosterById.get(employeeId)?.name || rosterById.get(employeeId)?.fullName || ""),
       manually_moved: manuallyUnknown.has(employeeId),
@@ -3440,19 +3442,25 @@ function avitoCallEmployeeEvidence(call, state) {
 }
 
 function avitoMessengerSellerUserId(chat) {
-  const context = chat?.context?.value || chat?.context || {};
+  // Read only seller/context fields; chat.users can include the buyer.
+  const contexts = [chat?.context?.value, chat?.context, chat?.item?.context?.value, chat?.item?.context]
+    .filter(value => value && typeof value === "object");
   const candidates = [
-    context?.user_id, context?.userId,
-    chat?.item?.user_id, chat?.item?.userId,
-    chat?.context?.user_id, chat?.context?.userId
+    chat?.seller_user_id, chat?.sellerUserId,
+    chat?.item?.seller_user_id, chat?.item?.sellerUserId,
+    chat?.item?.user_id, chat?.item?.userId
   ];
+  for (const context of contexts) candidates.push(
+    context?.seller_user_id, context?.sellerUserId, context?.user_id, context?.userId,
+    context?.item?.seller_user_id, context?.item?.sellerUserId,
+    context?.item?.user_id, context?.item?.userId
+  );
   for (const candidate of candidates) {
     const id = String(candidate ?? "").trim();
     if (/^\d+$/.test(id) && id !== "0") return id;
   }
   return "";
 }
-
 function avitoMessengerResolveOwner(chat, state, owners, assignmentDoc) {
   const chatId = String(chat?.id || chat?.chat_id || "");
   const itemId = avitoMessengerItemId(chat);
@@ -3814,36 +3822,50 @@ async function avitoMessengerSaveTemplates(sql, profile, input) {
 
 async function avitoMessengerAccountMapGet(sql, profile) {
   if (!isLeader(profile)) throw httpError("Настраивать аккаунты Avito может только руководитель или БОСС.", 403);
+  const auth = await avitoMessengerCredentials(profile);
   const state = await avitoMessengerState(sql);
-  const listed = await avitoMessengerListChats(sql, profile, { limit: 100, offset: 0 });
   const counts = new Map();
-  for (const chat of (listed.chats || [])) {
-    const id = String(chat.seller_user_id || "").trim();
-    if (!/^\d+$/.test(id) || id === "0") continue;
-    if (!counts.has(id)) counts.set(id, { seller_user_id: id, chats_count: 0, sample_item_ids: new Set() });
-    const row = counts.get(id);
-    row.chats_count++;
-    if (chat.item_id) row.sample_item_ids.add(String(chat.item_id));
+  let scannedChats = 0, unidentifiedChats = 0, offset = 0, scanLimitReached = false;
+  const pageSize = 100, maxChats = 10000;
+  while (offset < maxChats) {
+    const data = await avitoMessengerRequest(auth,
+      "/messenger/v2/accounts/" + encodeURIComponent(auth.userId) + "/chats?limit=" + pageSize + "&offset=" + offset);
+    const rows = data?.chats || data?.items || data?.result?.chats || data?.result?.items || data?.result || [];
+    if (!Array.isArray(rows) || !rows.length) break;
+    scannedChats += rows.length;
+    for (const chat of rows) {
+      const sellerId = avitoMessengerSellerUserId(chat), itemId = avitoMessengerItemId(chat);
+      if (!sellerId) { unidentifiedChats++; continue; }
+      if (!counts.has(sellerId)) counts.set(sellerId, {
+        seller_user_id: sellerId, chats_count: 0, sample_item_ids: new Set(), sample_chat_ids: new Set()
+      });
+      const row = counts.get(sellerId);
+      row.chats_count++;
+      if (itemId && row.sample_item_ids.size < 10) row.sample_item_ids.add(itemId);
+      const chatId = String(chat?.id || chat?.chat_id || "");
+      if (chatId && row.sample_chat_ids.size < 5) row.sample_chat_ids.add(chatId);
+    }
+    offset += rows.length;
+    if (rows.length < pageSize) break;
+    if (offset >= maxChats) scanLimitReached = true;
   }
   const profiles = await getCollection(sql, "profiles");
   const activeProfiles = profiles.filter(p => p.is_active !== false && ["manager","sales","agent","boss","admin"].includes(p.role))
     .map(p => ({ id: String(p.id), name: String(p.full_name || p.email || p.id), role: String(p.role) }));
   const mapping = state.messenger_seller_profile_map || {};
+  const accounts = [...counts.values()].map(row => ({
+    seller_user_id: row.seller_user_id, id_kind: "seller_user_id",
+    classification: mapping[row.seller_user_id] ? "mapped_by_admin" : "unverified",
+    chats_count: row.chats_count, sample_item_ids: [...row.sample_item_ids],
+    sample_chat_ids: [...row.sample_chat_ids], profile_id: String(mapping[row.seller_user_id] || "")
+  })).sort((a,b) => b.chats_count-a.chats_count);
   return {
-    ok: true,
-    scanned_chats: (listed.chats || []).length,
-    accounts: [...counts.values()].map(row => ({
-      seller_user_id: row.seller_user_id,
-      chats_count: row.chats_count,
-      sample_item_ids: [...row.sample_item_ids].slice(0, 5),
-      profile_id: String(mapping[row.seller_user_id] || "")
-    })).sort((a,b) => b.chats_count-a.chats_count),
-    profiles: activeProfiles,
+    ok: true, scanned_chats: scannedChats, unidentified_chats: unidentifiedChats,
+    scan_limit_reached: scanLimitReached, accounts, profiles: activeProfiles,
     mapped_count: Object.values(mapping).filter(Boolean).length,
-    warning: "seller_user_id — идентификатор аккаунта/продавца из контекста чата. Он не всегда является личным ID сотрудника Avito. Назначайте его только после проверки в кабинете Avito Pro."
+    warning: "Это seller_user_id из контекста переписки, а не employeeId из CallTracking. Тип аккаунта не угадывается: пока принадлежность не подтверждена, ID остаётся неопределённым. Общий корпоративный аккаунт нельзя назначать одному менеджеру."
   };
 }
-
 async function avitoMessengerAccountMapSave(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("Настраивать аккаунты Avito может только руководитель или БОСС.", 403);
   const rows = Array.isArray(input.mappings) ? input.mappings : [];
