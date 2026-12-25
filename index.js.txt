@@ -2093,8 +2093,8 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
   const stateId = "corporate_calltracking";
   let state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const now = new Date();
-  const explicitFrom = String(input.from_date || "").trim();
-  const explicitTo = String(input.to_date || "").trim();
+  let explicitFrom = String(input.from_date || "").trim();
+  let explicitTo = String(input.to_date || "").trim();
   if ((explicitFrom && !explicitTo) || (!explicitFrom && explicitTo)) {
     throw httpError("Для исторической загрузки укажите обе даты: начало и конец периода.", 400);
   }
@@ -2127,7 +2127,9 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
     return { ok: true, skipped: true, message: "Историческая загрузка выполняется вручную." };
   }
   if (progress && (explicitFrom || explicitTo)) {
-    throw httpError("Историческая загрузка уже выполняется. Нажмите «Продолжить загрузку», чтобы закончить текущий период.", 409);
+    // Continue the saved historical cursor instead of rejecting a stale UI date range.
+    explicitFrom = "";
+    explicitTo = "";
   }
   if (!progress) {
     const lastSyncMs = Date.parse(state.last_sync_at || "");
@@ -2757,7 +2759,7 @@ async function avitoEmployeeItemsSync(sql, profile) {
 
   const categoriesFound = new Set();
   for (let page = 1; page <= 10; page++) {
-    const itemsResponse = await fetch("https://api.avito.ru/core/v1/items?per_page=99&page=" + page + "&status=active", { headers, signal: AbortSignal.timeout(20000) });
+    const itemsResponse = await fetch("https://api.avito.ru/core/v1/items?per_page=99&page=" + page + "&status=active", { headers: { ...headers, ...employeeHeaders }, signal: AbortSignal.timeout(20000) });
     const itemsData = await itemsResponse.json().catch(() => ({}));
     if (!itemsResponse.ok) throw httpError("Не удалось получить реальные объявления для определения категорий (HTTP " + itemsResponse.status + ").", 502);
     const resources = itemsData?.resources || itemsData?.result?.resources || [];
@@ -3740,6 +3742,18 @@ export async function handler(event) {
 
     const timerInput = parseTimerEvent(event);
     const input = timerInput || parseBody(event);
+    // Accept older client payload keys and aliases during staged frontend/backend deployment.
+    if (!input.op) input.op = String(input.action || input.command || "").trim();
+    const operationAliases = {
+      avito_move_employee_to_unknown: "avito_employee_move_unknown",
+      avito_employee_to_unknown: "avito_employee_move_unknown",
+      avito_move_to_unknown: "avito_employee_move_unknown",
+      avito_assign_employee: "avito_employee_assign",
+      avito_items_sync: "avito_employee_items_sync",
+      avito_employee_items: "avito_employee_items_sync",
+      avito_clear_calls: "avito_calls_clear"
+    };
+    if (operationAliases[input.op]) input.op = operationAliases[input.op];
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
