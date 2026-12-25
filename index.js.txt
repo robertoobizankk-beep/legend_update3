@@ -2558,8 +2558,7 @@ async function avitoEmployeesGet(sql, profile) {
     avito_employees_updated_at: new Date().toISOString()
   });
   return {
-    ok: true, employees: employees.filter(employee => !manuallyUnknownIds.has(String(employee.employee_id))).map(employee => {  return {
-    ok: true, employees: employees.map(employee => {
+    ok: true, employees: employees.filter(employee => !manuallyUnknownIds.has(String(employee.employee_id))).map(employee => {
       const emailMatch = employee.email ? byEmail.get(employee.email.trim().toLowerCase()) : "";
       const nameMatch = suggestProfileByName(employee.name);
       const suggestedProfileId = mapping[employee.employee_id] || emailMatch || nameMatch || "";
