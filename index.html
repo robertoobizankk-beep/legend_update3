@@ -1244,7 +1244,7 @@ async function loadAvitoAccountMappings(){
   const result=await ydbCall({op:'avito_messenger_account_map_get'});
   avitoSellerAccounts=result.accounts||[];avitoAccountProfiles=result.profiles||[];
   renderAvitoAccountMappings();
-  if(status)status.textContent='Отдельный список seller_user_id (не employeeId). Проверено чатов: '+Number(result.scanned_chats||0)+'. Без seller_user_id: '+Number(result.unidentified_chats||0)+'. Найдено аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+(result.scan_limit_reached?' · Достигнут лимит просмотра 10 000 чатов.':'');
+  if(status)status.textContent='Отдельный список seller_user_id (не employeeId). Проверено чатов: '+Number(result.scanned_chats||0)+'. Без seller_user_id: '+Number(result.unidentified_chats||0)+'. Найдено аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+(result.scan_limit_reached?' · Достигнут лимит Avito API: до 1 100 чатов за один просмотр.':'');
   const warning=$('avitoAccountMapWarning');if(warning)warning.textContent=result.warning||'Проверяйте принадлежность аккаунта перед назначением.';
   const save=$('avitoAccountMapSaveBtn');if(save)save.disabled=!avitoSellerAccounts.length;
  }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить аккаунты: '+esc(error.message||error)+'</p>';}
