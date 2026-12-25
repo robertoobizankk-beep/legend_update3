@@ -229,7 +229,10 @@ function profileView(profile) {
     full_name: profile.full_name || "",
     email: profile.email || "",
     role: profile.role,
-    is_active: profile.is_active !== false
+    is_active: profile.is_active !== false,
+    phone: String(profile.phone || ""),
+    avito_employee_id: String(profile.avito_employee_id || ""),
+    avito_account_id: String(profile.avito_account_id || "")
   };
 }
 
@@ -2738,6 +2741,73 @@ async function avitoUnknownEmployeeIdsGet(sql, profile) {
   return { ok: true, ids: result, count: result.length };
 }
 
+async function avitoEmployeeIdentitySave(sql, profile, input) {
+  const phoneRaw = String(input.phone || "").trim();
+  const phoneDigits = phoneRaw.replace(/\D/g, "");
+  let phone = "";
+  if (phoneDigits) {
+    const normalized = phoneDigits.length === 11 && phoneDigits[0] === "8" ? "7" + phoneDigits.slice(1)
+      : phoneDigits.length === 10 ? "7" + phoneDigits : phoneDigits;
+    if (!/^7\d{10}$/.test(normalized)) throw httpError("Введите российский номер в формате +7 999 123-45-67.", 400);
+    phone = "+" + normalized;
+  }
+  const employeeId = String(input.employee_id || "").trim();
+  const accountId = String(input.account_id || "").trim();
+  if (employeeId && (!/^\d+$/.test(employeeId) || employeeId === "0")) throw httpError("Avito employee ID должен содержать только цифры.", 400);
+  if (accountId && (!/^\d+$/.test(accountId) || accountId === "0")) throw httpError("Avito account ID должен содержать только цифры.", 400);
+
+  const profiles = await getCollection(sql, "profiles");
+  const duplicatePhone = phone && profiles.some(item => String(item.id) !== String(profile.id) &&
+    item.is_active !== false && avitoNormalizeEmployeePhone(item.phone || item.personal_phone || "") === phoneDigitsToNormalized(phone));
+  if (duplicatePhone) throw httpError("Этот личный номер уже указан у другого сотрудника CRM. Проверьте номер или обратитесь к руководителю.", 409);
+
+  const stateId = "corporate_calltracking";
+  const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
+  const employeeMap = { ...(state.employee_profile_map || {}) };
+  const sellerMap = { ...(state.messenger_seller_profile_map || {}) };
+  if (employeeId && employeeMap[employeeId] && String(employeeMap[employeeId]) !== String(profile.id)) {
+    throw httpError("Этот Avito employee ID уже закреплён за другим сотрудником. Обратитесь к руководителю.", 409);
+  }
+  if (accountId && (accountId === String(state.avito_account_id || "") || accountId === "387002851")) {
+    throw httpError("Этот ID относится к общему корпоративному аккаунту Avito. Его нельзя закрепить за личным профилем.", 409);
+  }
+  if (accountId && sellerMap[accountId] && String(sellerMap[accountId]) !== String(profile.id)) {
+    throw httpError("Этот Avito account ID уже закреплён за другим сотрудником или корпоративным профилем.", 409);
+  }
+  if (employeeId) employeeMap[employeeId] = String(profile.id);
+  if (accountId) sellerMap[accountId] = String(profile.id);
+  const updated = {
+    ...profile, phone, avito_employee_id: employeeId, avito_account_id: accountId,
+    updated_at: new Date().toISOString()
+  };
+  await putDoc(sql, "profiles", String(profile.id), updated);
+  await putDoc(sql, "avito_view_state", stateId, {
+    ...state, id: stateId, employee_profile_map: employeeMap,
+    messenger_seller_profile_map: sellerMap,
+    employee_profile_map_updated_at: new Date().toISOString(),
+    messenger_seller_profile_map_updated_at: new Date().toISOString()
+  });
+  const distribution = await avitoReconcileCallOwners(sql, { ...state, employee_profile_map: employeeMap }, 2000);
+  await addRecord(sql, "audit_log", {
+    entity_type: "avito_employee_identity", entity_id: String(profile.id), action: "self_update",
+    actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
+    details: "Сотрудник обновил личный телефон и идентификаторы Avito. Employee ID: " + (employeeId || "не указан") + "; account ID: " + (accountId || "не указан") + "."
+  });
+  return {
+    ok: true, profile: profileView(updated), reassigned_count: distribution.reassigned,
+    remaining_count: distribution.remaining,
+    message: "Данные сохранены. Автоматически перераспределено звонков: " + distribution.reassigned +
+      ". Личный account ID добавлен в сопоставление переписок; новые сообщения будут учитывать его при синхронизации."
+  };
+}
+
+function phoneDigitsToNormalized(value) {
+  let digits = String(value || "").replace(/\D/g, "");
+  if (digits.length === 11 && digits[0] === "8") digits = "7" + digits.slice(1);
+  if (digits.length === 10) digits = "7" + digits;
+  return digits;
+}
+
 async function avitoEmployeeMapSave(sql, profile, input) {
   if (!isLeader(profile)) throw httpError("Сопоставлять сотрудников Avito может только руководитель или БОСС.", 403);
   const stateId = "corporate_calltracking";
@@ -3417,6 +3487,14 @@ function avitoNormalizeEmployeePhone(value) {
   return digits;
 }
 
+function avitoProfileByPersonalPhone(profiles, sellerPhone) {
+  const phone = avitoNormalizeEmployeePhone(sellerPhone);
+  if (!phone) return { profile_id: "", ambiguous: false };
+  const matches = (profiles || []).filter(item => item.is_active !== false &&
+    avitoNormalizeEmployeePhone(item.phone || item.personal_phone || "") === phone);
+  return { profile_id: matches.length === 1 ? String(matches[0].id) : "", ambiguous: matches.length > 1 };
+}
+
 function avitoEmployeeIdBySellerPhone(state, sellerPhone) {
   const phone = avitoNormalizeEmployeePhone(sellerPhone);
   if (!phone) return { employee_id: "", ambiguous: false };
@@ -3448,6 +3526,7 @@ function avitoCallEmployeeEvidence(call, state) {
 
 async function avitoReconcileCallOwners(sql, state, limit = 10000) {
   const mapping = state?.employee_profile_map || {};
+  const profiles = await getCollection(sql, "profiles");
   const calls = await getCollection(sql, "avito_calls");
   const automaticSources = new Set([
     "avito_stats_daily", "avito_employee_mapping", "calltracking_seller_phone",
@@ -3459,10 +3538,14 @@ async function avitoReconcileCallOwners(sql, state, limit = 10000) {
     const isManual = !!call.owner_id && !automaticSources.has(source);
     if (isManual) { preservedManual++; continue; }
     const evidence = avitoCallEmployeeEvidence(call, state);
-    const targetIds = [...new Set(evidence.ids.map(id => String(mapping[id] || "")).filter(Boolean))];
-    const allMapped = evidence.ids.length > 0 && evidence.ids.every(id => !!mapping[id]);
-    const targetId = allMapped && targetIds.length === 1 ? targetIds[0] : "";
-    const conflict = targetIds.length > 1;
+    const phoneProfile = avitoProfileByPersonalPhone(profiles, call.seller_phone || call.sellerPhone || "");
+    const targetIds = [...new Set([
+      ...evidence.ids.map(id => String(mapping[id] || "")),
+      phoneProfile.profile_id
+    ].filter(Boolean))];
+    const allMapped = evidence.ids.length === 0 || evidence.ids.every(id => !!mapping[id]);
+    const targetId = allMapped && !phoneProfile.ambiguous && targetIds.length === 1 ? targetIds[0] : "";
+    const conflict = targetIds.length > 1 || phoneProfile.ambiguous;
     if (conflict) conflicts++;
     if (!targetId) {
       if (call.owner_id && automaticSources.has(source)) {
@@ -4137,6 +4220,7 @@ export async function handler(event) {
     if (input.op === "avito_messenger_bulk_send") return response(200, await avitoMessengerBulkSend(sql, profile, input), event);
     if (input.op === "avito_connection_check") return response(200, await avitoApiConnectionCheck(sql, profile), event);
     if (input.op === "avito_api_diagnostics") return response(200, await avitoApiDiagnostics(sql, profile), event);
+    if (input.op === "avito_employee_identity_save") return response(200, await avitoEmployeeIdentitySave(sql, profile, input), event);
     if (input.op === "avito_employees_get") return response(200, await avitoEmployeesGet(sql, profile), event);
     if (input.op === "avito_unknown_employee_ids_get") return response(200, await avitoUnknownEmployeeIdsGet(sql, profile), event);
     if (input.op === "avito_employee_items_sync") return response(200, await avitoEmployeeItemsSync(sql, profile), event);
