@@ -467,6 +467,8 @@ th,td{padding:10px 9px}
  <div class="avito-filters">
   <label>Мой Avito account ID <input id="avitoMyAccountId" inputmode="numeric" placeholder="ID личного аккаунта Avito"></label>
   <label>Телефон, привязанный к Avito <input id="avitoMyPhone" type="tel" placeholder="+7 999 123-45-67" autocomplete="tel"></label>
+  <div id="avitoSecondPhoneWrap" class="wide hidden"><label>Второй номер, привязанный к Avito <input id="avitoMyPhone2" type="tel" placeholder="+7 999 123-45-67" autocomplete="tel"></label></div>
+  <button type="button" id="avitoAddSecondPhoneBtn" onclick="toggleAvitoSecondPhone()">＋ Добавить второй номер</button>
   <button id="avitoMyIdentitySaveBtn" class="primary" onclick="saveMyAvitoIdentity()">Сохранить мои данные</button>
  </div>
  <p class="muted" id="avitoMyIdentityStatus" role="status" aria-live="polite">Указывайте личный аккаунт, а не общий корпоративный. Введённые данные не проходят отдельную проверку в Avito API.</p>
@@ -1415,9 +1417,20 @@ async function runAvitoApiDiagnostics(){
  }finally{if(btn){btn.disabled=false;btn.textContent=original||'Проверить остальные API';}}
 }
 function renderAvitoIdentityForm(){
- const phone=$('avitoMyPhone'),account=$('avitoMyAccountId');
+ const phone=$('avitoMyPhone'),phone2=$('avitoMyPhone2'),account=$('avitoMyAccountId');
  if(phone)phone.value=profile?.avito_linked_phone||profile?.phone||'';
+ const second=Array.isArray(profile?.avito_linked_phones)?profile.avito_linked_phones[1]||'':'';
+ if(phone2)phone2.value=second;
+ const wrap=$('avitoSecondPhoneWrap'),add=$('avitoAddSecondPhoneBtn');
+ if(wrap)wrap.classList.toggle('hidden',!second);
+ if(add)add.classList.toggle('hidden',!!second);
  if(account)account.value=profile?.avito_account_id||'';
+}
+function toggleAvitoSecondPhone(){
+ const wrap=$('avitoSecondPhoneWrap'),add=$('avitoAddSecondPhoneBtn');
+ if(wrap)wrap.classList.remove('hidden');
+ if(add)add.classList.add('hidden');
+ $('avitoMyPhone2')?.focus();
 }
 async function saveMyAvitoIdentity(){
  const btn=$('avitoMyIdentitySaveBtn'),status=$('avitoMyIdentityStatus');
@@ -1425,6 +1438,7 @@ async function saveMyAvitoIdentity(){
  try{
   const result=await ydbCall({op:'avito_employee_identity_save',
    phone:$('avitoMyPhone')?.value||'',
+   phone2:$('avitoMyPhone2')?.value||'',
    account_id:$('avitoMyAccountId')?.value||''
   });
   profile={...profile,...(result.profile||{})};
