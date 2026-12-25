@@ -1031,6 +1031,64 @@ async function runAvitoCallTracking(mode,range=null){
   if(active===history)active.textContent=avitoData.sync_progress?'Продолжить загрузку':'Загрузить историю';else if(active&&original)active.textContent=original;
  }
 }
+async function runAvitoFullSync(){
+ if(!isAdmin()){alert('Полную синхронизацию может запускать только руководитель или БОСС.');return;}
+ const btn=$('avitoFullSyncBtn'),status=$('avitoFullSyncStatus');
+ if(btn){btn.disabled=true;btn.textContent='Синхронизация…';}
+ const report=[];
+ const step=message=>{if(status)status.textContent=message;};
+ try{
+  step('1/3 · Загружаем справочник сотрудников Avito…');
+  try{
+   const employees=await ydbCall({op:'avito_employees_get'});
+   avitoEmployees=employees.employees||[];
+   avitoEmployeeProfiles=employees.profiles||[];
+   renderAvitoEmployeeMapping();
+   const save=$('avitoEmployeeMappingSaveBtn');if(save)save.disabled=false;
+   report.push('Сотрудники Avito: получено '+avitoEmployees.length+'. Существующие ручные сопоставления сохранены.');
+  }catch(error){report.push('Сотрудники Avito: ошибка — '+(error.message||error));}
+
+  step('2/3 · Синхронизируем звонки Avito…');
+  try{
+   let payload={op:'avito_calltracking_sync'};
+   if(!avitoData.sync_progress){
+    const today=new Date(),yearAgo=new Date(today.getTime());
+    yearAgo.setFullYear(yearAgo.getFullYear()-1);
+    const from_date=$('avitoHistoryFrom')?.value||yearAgo.toISOString().slice(0,10);
+    const to_date=$('avitoHistoryTo')?.value||today.toISOString().slice(0,10);
+    if(from_date>to_date)throw new Error('Дата начала загрузки звонков позже даты окончания.');
+    payload.from_date=from_date;payload.to_date=to_date;
+   }
+   let calls=await ydbCall(payload),loops=0;
+   while(calls?.ok&&calls.has_more&&loops<1000){
+    loops++;
+    const p=calls.progress||{};
+    step('2/3 · Звонки: импортировано '+(calls.imported_total||0)+' · диапазон '+(p.current_range||'?')+'/'+(p.total_ranges||'?')+'. Продолжаем…');
+    calls=await ydbCall({op:'avito_calltracking_sync'});
+   }
+   if(calls?.has_more)throw new Error('Импорт звонков ещё не завершён. Повторите синхронизацию для продолжения.');
+   if(!calls?.ok)throw new Error(calls?.message||'Avito не подтвердило синхронизацию звонков.');
+   report.push('Звонки: синхронизация завершена, новых записей '+(calls.imported_total||0)+'. '+(calls.mapping_warning||''));
+  }catch(error){report.push('Звонки: ошибка — '+(error.message||error));}
+
+  step('3/3 · Обновляем переписки и сообщения Avito…');
+  try{
+   const messages=await ydbCall({op:'avito_messenger_sync_messages',...(profile?.role==='boss'?{full_history:true}:{})});
+   await loadAvitoMessenger(true);
+   report.push('Сообщения: проверено чатов '+(messages.chats_checked||0)+', новых сообщений '+(messages.new_messages||0)+(messages.full_history?' (полная история)':' (новые сообщения)')+'.');
+  }catch(error){report.push('Сообщения: ошибка — '+(error.message||error));}
+
+  try{await loadAvito();}catch{}
+  const failed=report.some(line=>line.includes('ошибка'));
+  step((failed?'Синхронизация завершена частично. ':'Синхронизация завершена. ')+report.join(' · '));
+  alert((failed?'Синхронизация завершена частично:':'Полная синхронизация завершена:')+'\n\n'+report.join('\n\n')+'\n\nНеоднозначные и неизвестные ID не назначаются сотрудникам автоматически. Проверьте раздел «Сотрудники Avito и CRM» и сохраните подтверждённые соответствия.');
+ }catch(error){
+  step('Синхронизация остановлена: '+(error.message||error));
+  alert(error.message||'Не удалось выполнить полную синхронизацию Avito.');
+ }finally{
+  if(btn){btn.disabled=false;btn.textContent='Полная синхронизация';}
+ }
+}
 async function runAvitoHistoryImport(){
  if(avitoData.sync_progress){await runAvitoCallTracking('sync');return;}
  const from_date=$('avitoHistoryFrom')?.value,to_date=$('avitoHistoryTo')?.value;
