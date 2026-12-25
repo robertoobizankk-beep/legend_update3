@@ -2765,6 +2765,10 @@ async function avitoEmployeeIdentitySave(sql, profile, input) {
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const employeeMap = { ...(state.employee_profile_map || {}) };
   const sellerMap = { ...(state.messenger_seller_profile_map || {}) };
+  const previousEmployeeId = String(profile.avito_employee_id || "");
+  const previousAccountId = String(profile.avito_account_id || "");
+  if (previousEmployeeId && previousEmployeeId !== employeeId && String(employeeMap[previousEmployeeId] || "") === String(profile.id)) delete employeeMap[previousEmployeeId];
+  if (previousAccountId && previousAccountId !== accountId && String(sellerMap[previousAccountId] || "") === String(profile.id)) delete sellerMap[previousAccountId];
   if (employeeId && employeeMap[employeeId] && String(employeeMap[employeeId]) !== String(profile.id)) {
     throw httpError("Этот Avito employee ID уже закреплён за другим сотрудником. Обратитесь к руководителю.", 409);
   }
