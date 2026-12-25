@@ -64,8 +64,9 @@ function response(statusCode, payload, event) {
       try { return new URL(value).origin; }
       catch { return value.replace(/\/+$/, ""); }
     });
-  // Default production origin only; wildcard CORS is intentionally disabled.
-  const allowed = configuredOrigins.length ? configuredOrigins : ["https://storage.yandexcloud.net"];
+  // Keep the production Object Storage origin allowed even when optional extra origins are configured.
+  // Wildcard CORS remains disabled; additional origins must be listed explicitly in CRM_ALLOWED_ORIGINS.
+  const allowed = [...new Set(["https://storage.yandexcloud.net", ...configuredOrigins])];
   const allowOrigin = requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null;
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
