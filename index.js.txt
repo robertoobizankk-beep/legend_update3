@@ -223,16 +223,18 @@ async function deleteDoc(sql, col, id) {
   await sql`DELETE FROM docs WHERE col = ${col} AND id = ${id}`;
 }
 
-function profileView(profile) {
+function profileView(profile, includePrivate = false) {
   return {
     id: profile.id,
     full_name: profile.full_name || "",
     email: profile.email || "",
     role: profile.role,
     is_active: profile.is_active !== false,
-    phone: String(profile.phone || ""),
-    avito_employee_id: String(profile.avito_employee_id || ""),
-    avito_account_id: String(profile.avito_account_id || "")
+    ...(includePrivate ? {
+      phone: String(profile.phone || ""),
+      avito_employee_id: String(profile.avito_employee_id || ""),
+      avito_account_id: String(profile.avito_account_id || "")
+    } : {})
   };
 }
 
@@ -727,7 +729,7 @@ async function getAllForUser(sql, profile) {
     leads: visibleLeads,
     team: [],
     profiles: visibleProfiles.map(item => ({
-      ...profileView(item),
+      ...profileView(item, isLeader(profile) || String(item.id) === String(profile.id)),
       has_login: authenticatedProfileIds.has(item.id)
     })),
     activities: all.activities.filter(activity => leadIds.has(activity.lead_id)),
@@ -2798,7 +2800,7 @@ async function avitoEmployeeIdentitySave(sql, profile, input) {
     details: "Сотрудник обновил личный телефон и идентификаторы Avito. Employee ID: " + (employeeId || "не указан") + "; account ID: " + (accountId || "не указан") + "."
   });
   return {
-    ok: true, profile: profileView(updated), reassigned_count: distribution.reassigned,
+    ok: true, profile: profileView(updated, true), reassigned_count: distribution.reassigned,
     remaining_count: distribution.remaining,
     message: "Данные сохранены. Автоматически перераспределено звонков: " + distribution.reassigned +
       ". Личный account ID добавлен в сопоставление переписок; новые сообщения будут учитывать его при синхронизации."
@@ -4208,7 +4210,7 @@ export async function handler(event) {
     }
 
     const profile = await requireProfile(sql, user);
-    if (input.op === "me") return response(200, { user: { id: user.id, email: profile.email }, profile: profileView(profile) }, event);
+    if (input.op === "me") return response(200, { user: { id: user.id, email: profile.email }, profile: profileView(profile, true) }, event);
     if (input.op === "avito_messenger_account_map_get") return response(200, await avitoMessengerAccountMapGet(sql, profile), event);
     if (input.op === "avito_messenger_account_map_save") return response(200, await avitoMessengerAccountMapSave(sql, profile, input), event);
     if (input.op === "avito_messenger_chats") return response(200, await avitoMessengerListChats(sql, profile, input), event);
