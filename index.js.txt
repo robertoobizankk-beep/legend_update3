@@ -2548,14 +2548,17 @@ async function avitoEmployeesGet(sql, profile) {
     return firstNameMatches.length === 1 ? firstNameMatches[0].id : "";
   };
   const knownEmployeeIds = new Set(employees.map(employee => String(employee.employee_id)));
+  const manuallyUnknownIds = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
   const remainingUnknownIds = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
-    .filter(id => /^\d+$/.test(id) && id !== "0" && !knownEmployeeIds.has(id));
+    .filter(id => /^\d+$/.test(id) && id !== "0" && (manuallyUnknownIds.has(id) || !knownEmployeeIds.has(id)));
   await putDoc(sql, "avito_view_state", stateId, {
     ...state, id: stateId, avito_employees: employees,
     avito_unknown_employee_ids: remainingUnknownIds,
+    avito_manually_unknown_employee_ids: [...manuallyUnknownIds],
     avito_employees_updated_at: new Date().toISOString()
   });
   return {
+    ok: true, employees: employees.filter(employee => !manuallyUnknownIds.has(String(employee.employee_id))).map(employee => {  return {
     ok: true, employees: employees.map(employee => {
       const emailMatch = employee.email ? byEmail.get(employee.email.trim().toLowerCase()) : "";
       const nameMatch = suggestProfileByName(employee.name);
@@ -2573,12 +2576,40 @@ async function avitoEmployeesGet(sql, profile) {
   };
 }
 
+async function avitoEmployeeMoveToUnknown(sql, profile, input) {
+  if (!isLeader(profile)) throw httpError("Перемещать сотрудников Avito в неопределённые ID может только руководитель или БОСС.", 403);
+  const employeeId = String(input.employee_id || "");
+  if (!/^\d+$/.test(employeeId) || employeeId === "0") throw httpError("Некорректный ID сотрудника Avito.", 400);
+  const stateId = "corporate_calltracking";
+  const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
+  const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
+  const employee = roster.find(row => String(row?.employee_id || "") === employeeId);
+  if (!employee) throw httpError("Сотрудник не найден в последнем официальном списке Avito. Обновите список и повторите.", 404);
+  const manual = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  manual.add(employeeId);
+  const unknown = new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String));
+  unknown.add(employeeId);
+  await putDoc(sql, "avito_view_state", stateId, {
+    ...state, id: stateId, avito_manually_unknown_employee_ids: [...manual],
+    avito_unknown_employee_ids: [...unknown], avito_unknown_employee_ids_updated_at: new Date().toISOString()
+  });
+  await addRecord(sql, "audit_log", {
+    entity_type: "avito_employee_mapping", entity_id: employeeId, action: "move_to_unknown",
+    actor_id: profile.id, actor_role: profile.role, occurred_at: new Date().toISOString(),
+    details: "Сотрудник Avito " + employeeId + " (" + String(employee.name || employee.fullName || "без имени") + ") вручную перемещён в раздел неопределённых ID."
+  });
+  return { ok: true, employee_id: employeeId, employee_name: String(employee.name || employee.fullName || ""), message: "ID перемещён в раздел «Неопределённые ID». Официальная запись Avito сохранена, назначения звонков и ручные сопоставления не удалялись." };
+}
+
 async function avitoUnknownEmployeeIdsGet(sql, profile) {
   if (!isLeader(profile)) throw httpError("Просматривать неизвестные ID Avito может только руководитель или БОСС.", 403);
   const state = await getDoc(sql, "avito_view_state", "corporate_calltracking") || {};
-  const known = new Set((Array.isArray(state.avito_employees) ? state.avito_employees : []).map(e => String(e?.employee_id || "")));
+  const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
+  const rosterById = new Map(roster.map(e => [String(e?.employee_id || ""), e]));
+  const manuallyUnknown = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  const known = new Set(roster.map(e => String(e?.employee_id || "")).filter(id => !manuallyUnknown.has(id)));
   const ids = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
-    .filter(id => /^\d+$/.test(id) && id !== "0" && !known.has(id));
+    .filter(id => /^\d+$/.test(id) && id !== "0" && (manuallyUnknown.has(id) || !known.has(id)));
   const mapping = state.employee_profile_map || {};
   const profiles = await getCollection(sql, "profiles");
   const profileById = new Map(profiles.map(p => [String(p.id), p]));
@@ -2588,7 +2619,10 @@ async function avitoUnknownEmployeeIdsGet(sql, profile) {
     const ownerId = String(mapping[employeeId] || "");
     const owner = ownerId ? profileById.get(ownerId) : null;
     return {
-      employee_id: employeeId, mapped_profile_id: ownerId,
+      employee_id: employeeId,
+      employee_name: String(rosterById.get(employeeId)?.name || rosterById.get(employeeId)?.fullName || ""),
+      manually_moved: manuallyUnknown.has(employeeId),
+      mapped_profile_id: ownerId,
       mapped_profile_name: owner ? String(owner.full_name || owner.name || owner.email || "") : "",
       calls_count: matched.length,
       last_call_at: matched.reduce((latest, call) => {
@@ -2607,7 +2641,8 @@ async function avitoEmployeeMapSave(sql, profile, input) {
   const roster = Array.isArray(state.avito_employees) ? state.avito_employees : [];
   if (!roster.length) throw httpError("Сначала нажмите «Загрузить сотрудников Avito».", 400);
   // Сопоставления в этом блоке разрешены только для штатного списка getEmployeesV1.
-  const validIds = new Set(roster.map(employee => String(employee.employee_id)));
+  const manuallyUnknownIds = new Set((Array.isArray(state.avito_manually_unknown_employee_ids) ? state.avito_manually_unknown_employee_ids : []).map(String));
+  const validIds = new Set(roster.map(employee => String(employee.employee_id)).filter(id => !manuallyUnknownIds.has(id)));
   const profiles = await getCollection(sql, "profiles");
   const profileMap = new Map(profiles.filter(p => p.is_active !== false).map(p => [String(p.id), p]));
   const rows = Array.isArray(input.mappings) ? input.mappings : [];
@@ -3513,6 +3548,7 @@ export async function handler(event) {
     if (input.op === "avito_api_diagnostics") return response(200, await avitoApiDiagnostics(sql, profile), event);
     if (input.op === "avito_employees_get") return response(200, await avitoEmployeesGet(sql, profile), event);
     if (input.op === "avito_unknown_employee_ids_get") return response(200, await avitoUnknownEmployeeIdsGet(sql, profile), event);
+    if (input.op === "avito_employee_move_unknown") return response(200, await avitoEmployeeMoveToUnknown(sql, profile, input), event);
     if (input.op === "avito_employee_map_save") return response(200, await avitoEmployeeMapSave(sql, profile, input), event);
     if (input.op === "avito_employee_assign") return response(200, await avitoEmployeeAssign(sql, profile, input), event);
     if (input.op === "avito_settings_get") return response(200, await avitoSettingsGet(sql, profile), event);
