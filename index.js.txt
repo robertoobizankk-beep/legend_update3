@@ -2703,7 +2703,6 @@ async function avitoEmployeeMapSave(sql, profile, input) {
     const employeeId = String(employee.employee_id);
     if (!manuallyUnknownIds.has(employeeId)) delete mapping[employeeId];
   }
-  const usedProfiles = new Set(Object.values(mapping).map(String).filter(Boolean));
   for (const row of rows) {
     const employeeId = String(row?.employee_id || "");
     const profileId = String(row?.profile_id || "");
@@ -2712,8 +2711,7 @@ async function avitoEmployeeMapSave(sql, profile, input) {
     if (!target || !["manager","sales","agent","boss","admin"].includes(target.role)) {
       throw httpError("В сопоставлении выбран несуществующий или неактивный профиль CRM.", 400);
     }
-    if (usedProfiles.has(profileId)) throw httpError("Один профиль CRM нельзя назначить сразу двум сотрудникам Avito. Проверьте сопоставление.", 400);
-    usedProfiles.add(profileId);
+    // Один профиль CRM может соответствовать нескольким Avito employeeId.
     mapping[employeeId] = profileId;
   }
   await putDoc(sql, "avito_view_state", stateId, {
@@ -3031,8 +3029,7 @@ async function avitoEmployeeAssign(sql, profile, input) {
     if (!target || !["manager","sales","agent","boss","admin"].includes(target.role)) {
       throw httpError("Выберите действующего сотрудника CRM.", 400);
     }
-    const duplicate = Object.entries(mapping).find(([id, mappedProfile]) => id !== employeeId && String(mappedProfile) === profileId);
-    if (duplicate) throw httpError("Этот профиль CRM уже закреплён за другим аккаунтом Avito. Сначала снимите прежнее назначение.", 409);
+    // Несколько Avito employeeId могут быть закреплены за одним профилем CRM.
     mapping[employeeId] = profileId;
   } else {
     delete mapping[employeeId];
@@ -3419,7 +3416,7 @@ async function avitoMessengerRequest(auth, path, method = "GET", body = null) {
     if (data?.error?.fields) detailParts.push(JSON.stringify(data.error.fields));
     if (Array.isArray(data?.errors)) detailParts.push(JSON.stringify(data.errors));
     const detail = detailParts.filter(Boolean).join(" | ") || raw || "Avito не вернул описание ошибки.";
-    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-distribution-diagnostic-3] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
+    throw httpError("[LEGENDIZ_API_BUILD=2026-12-25-avito-multi-id-1] Avito Messenger вернул HTTP " + response.status + " для " + String(method).toUpperCase() + " " + path + ": " + String(detail).slice(0, 700), response.status === 401 || response.status === 403 ? 403 : 502);
   }
   return data;
 }
@@ -4049,7 +4046,7 @@ export async function handler(event) {
 
     // Lightweight route used by the browser to distinguish CORS/API failures from YDB failures.
     if (input.op === "health") {
-      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-distribution-diagnostic-3" }, event);
+      return response(200, { ok: true, service: "legendiz-crm", build: "2026-12-25-avito-multi-id-1" }, event);
     }
 
     const { sql } = await getDb();
