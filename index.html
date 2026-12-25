@@ -508,7 +508,7 @@ th,td{padding:10px 9px}
 <div class="avito-calls-scroll"><table class="avito-table avito-window-table"><thead><tr><th>Дата и время</th><th>Телефон клиента</th><th>Объявление</th><th>Ответственный</th><th>Результат</th><th>Повторы</th><th>Действие</th></tr></thead><tbody id="avitoWindowRows"><tr><td colspan="7"><div class="empty">Звонки появятся после синхронизации с Avito.</div></td></tr></tbody></table></div>
 <div class="avito-calls-modal-foot"><span class="muted" id="avitoCallsHint">Данные обновляются автоматически.</span><span class="muted" id="avitoAutoRefreshStatus">Автообновление · ожидание</span></div>
 </section>
-<section class="avito-section avito-account-section"><div class="avito-section-heading"><div><h2>Служебные записи аккаунтов</h2><p>Старые тестовые записи CRM. Они не подключают Авито и не влияют на получение звонков.</p></div></div><div id="avitoAccounts" class="avito-account-list"></div></section>
+<section class="avito-section avito-account-section" id="avitoAccountServiceSection"><div class="avito-section-heading"><div><h2>Служебные записи аккаунтов</h2><p>Старые тестовые записи CRM. Они не подключают Авито и не влияют на получение звонков.</p></div></div><div id="avitoAccounts" class="avito-account-list"></div></section>
 <details class="avito-technical-details"><summary>Техническая информация о подключении</summary><p>Корпоративные ключи Авито задаются администратором в переменных окружения Cloud Function: <b>AVITO_CLIENT_ID</b> и <b>AVITO_CLIENT_SECRET</b>. В интерфейсе CRM секреты не вводятся и не хранятся.</p></details>
 </div></section>
 <section id="tab-team" class="hidden"><div class="panel"><div class="toolbar"><h2>Сотрудники</h2><button class="primary right" onclick="openEmployee()">+ Добавить сотрудника</button></div><p class="muted">Добавление, изменение роли и деактивация выполняются через защищённый сервер Яндекса. История и лиды сотрудника сохраняются.</p><div class="tablewrap"><table><thead><tr><th>Сотрудник</th><th>Email / логин</th><th>Личный номер</th><th>Роль</th><th>Лидов</th><th>Статус</th><th>Вход</th><th></th></tr></thead><tbody id="teamRows"></tbody></table></div></div></section>
@@ -1451,9 +1451,10 @@ async function saveMyAvitoIdentity(){
 async function loadAvito(){if(!profile)return {ok:false,error:'Нет активного профиля'};$('avitoAccounts').innerHTML='<p class="muted">Загружаем аккаунты…</p>';try{avitoData=await ydbCall({op:'avito_all'});renderAvito();return {ok:true,calls_count:Array.isArray(avitoData.calls)?avitoData.calls.length:0,assigned_count:(avitoData.calls||[]).filter(call=>!!call.owner_id).length,unassigned_count:(avitoData.calls||[]).filter(call=>!call.owner_id).length}}catch(e){$('avitoAccounts').innerHTML='<p class="muted">Не удалось загрузить Авито-Трек: '+esc(e.message||e)+'</p>';setAvitoLeaderControls(isAdmin());return {ok:false,error:e.message||String(e)}}}
 function setAvitoLeaderControls(leader){
  for(const id of ['avitoCheckBtn','avitoDiagnosticsBtn','avitoSyncBtn','avitoFullSyncBtn','avitoDataAuditBtn','avitoCallsClearBtn']){const el=$(id);if(el)el.classList.toggle('hidden',!leader)}
- const mapSection=$('avitoEmployeeMappingSection'),historySection=document.querySelector('.avito-history-tools');
- if(mapSection)mapSection.classList.toggle('hidden',!leader);
- if(historySection)historySection.classList.toggle('hidden',!leader);
+ const adminOnly=['avitoEmployeeMappingSection','avitoHistoryTools','avitoAccountDirectMappingSection','avitoAccountServiceSection'];
+ for(const id of adminOnly){const el=$(id);if(el)el.classList.toggle('hidden',!leader)}
+ const technical=document.querySelector('#tab-avito .avito-technical-details');
+ if(technical)technical.classList.toggle('hidden',!leader);
 }
 function renderAvito(){
  if(!$('avitoAccounts'))return;
@@ -2794,4 +2795,52 @@ async function sendAvitoMessengerBulk(){
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
 </script>
+
+<style id="legendiz-avito-dark-gold-v4">
+/* Strict dark graphite + muted gold palette; no white surfaces */
+#tab-avito .avito-section,#tab-avito .avito-stats .stat,#tab-avito .avito-account,
+#tab-avito .avito-foldout,#tab-avito .avito-foldout-body,
+#tab-avito .avito-section .avito-filters,#tab-avito .avito-calls-filters,
+#tab-avito .avito-calls-scroll{
+ background:#211f1c!important;color:#e8dfd0!important;border-color:#514332!important;
+ box-shadow:0 5px 18px rgba(0,0,0,.18)!important
+}
+#tab-avito .avito-section h2,#tab-avito .avito-section h3,#tab-avito .avito-account strong,
+#tab-avito .avito-stats .stat strong,#tab-avito .avito-table,#tab-avito .avito-table td,
+#tab-avito .avito-foldout>summary{color:#eadfc9!important}
+#tab-avito .avito-section p,#tab-avito .avito-section .muted,#tab-avito .avito-account .muted,
+#tab-avito .avito-stats .stat span,#tab-avito .avito-foldout>summary small,
+#tab-avito .avito-calls-modal-foot{color:#b4a58d!important}
+#tab-avito .avito-section input,#tab-avito .avito-section select,#tab-avito .avito-section textarea,
+#tab-avito .avito-calls-filters input,#tab-avito .avito-calls-filters select{
+ background:#171614!important;color:#eee4d3!important;border:1px solid #625039!important;
+ color-scheme:dark
+}
+#tab-avito .avito-section input::placeholder,#tab-avito .avito-calls-filters input::placeholder{color:#8f816c!important}
+#tab-avito .avito-table th{background:#302a22!important;color:#c9ae7b!important;border-color:#514332!important}
+#tab-avito .avito-table td{background:#211f1c!important;border-color:#40372b!important}
+#tab-avito .avito-table .avito-call-missed td{background:#30201d!important}
+#tab-avito .avito-table .avito-call-answered td{background:#202820!important}
+#tab-avito .avito-call-status.missed{background:#482a25!important;color:#f0a08d!important}
+#tab-avito .avito-call-status.answered{background:#26382a!important;color:#a8d1a5!important}
+#tab-avito .avito-foldout{border-color:#57472f!important}
+#tab-avito .avito-foldout>summary:before{background:#403525!important;color:#d9b66f!important}
+#tab-avito .avito-section button:not(.primary):not(.danger),
+#tab-avito .avito-calls-filters button{background:#383025!important;color:#e4d1aa!important;border:1px solid #6b5738!important}
+#tab-avito .avito-section button.primary{background:#a9854c!important;color:#17130d!important;border-color:#a9854c!important}
+#tab-avito .avito-hero{background:linear-gradient(115deg,#171614 0%,#28231b 68%,#3b3020 100%)!important;border:1px solid #59472c}
+#tab-avito .avito-eyebrow{color:#d0ad69!important}
+#tab-avito .avito-hero-actions .avito-btn-primary{background:#b08b50!important;color:#17130d!important}
+#tab-avito .avito-technical-details{background:#211f1c!important;border-color:#514332!important;color:#b4a58d!important}
+#tab-avito .avito-technical-details summary{color:#d9bd83!important}
+#tab-avito .avito-notice{background:#30271b!important;color:#dfc99e!important;border-color:#665333!important}
+#tab-avito .avito-calls-scroll{overflow:auto}
+#tab-avito .avito-calls-total{color:#d8bd83!important}
+#tab-avito .avm-stat{background:#29241d!important;border-color:#55452e!important}
+#tab-avito .avm-stat span{color:#b7a789!important}
+#tab-avito .avm-stat strong{color:#e8d8b8!important}
+#tab-avito .avm-actions button{background:#383025!important;color:#e4d1aa!important;border-color:#6b5738!important}
+#tab-avito .avm-actions button.primary{background:#a9854c!important;color:#17130d!important}
+@media(max-width:700px){#tab-avito .avito-section{background:#211f1c!important}}
+</style>
 </body></html>
