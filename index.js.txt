@@ -2554,13 +2554,29 @@ async function avitoEmployeesGet(sql, profile) {
   }
   const rawEmployees = data?.employees || data?.result?.employees || data?.result || data;
   if (!Array.isArray(rawEmployees)) throw httpError("Avito вернул неожиданный формат списка сотрудников.", 502);
-  const employees = rawEmployees.map(employee => ({
-    employee_id: String(employee?.employeeId ?? employee?.employee_id ?? employee?.id ?? ""),
-    name: String(employee?.name || employee?.fullName || ""),
-    email: String(employee?.email || ""),
-    phones: Array.isArray(employee?.phones) ? employee.phones.map(String) : [],
-    is_chief: Boolean(employee?.isChief)
-  })).filter(employee => /^\d+$/.test(employee.employee_id));
+  // getAhInfoV1 и getEmployeesV1 — два представления одной иерархии.
+  // employeeId из hierarchy — сотрудник; avitoCompanyId — отдельный ID компании,
+  // его никогда не используем как employeeId.
+  const hierarchyEmployees = Array.isArray(hierarchyData?.employees) ? hierarchyData.employees : [];
+  const employeesById = new Map();
+  for (const employee of [...rawEmployees, ...hierarchyEmployees]) {
+    const employeeId = String(employee?.employeeId ?? employee?.employee_id ?? employee?.id ?? "");
+    if (!/^\d+$/.test(employeeId) || employeeId === "0") continue;
+    const previous = employeesById.get(employeeId) || {};
+    const phones = [...new Set([
+      ...(Array.isArray(previous.phones) ? previous.phones : []),
+      ...(Array.isArray(employee?.phones) ? employee.phones.map(String) : [])
+    ])];
+    employeesById.set(employeeId, {
+      ...previous, ...employee, employee_id: employeeId,
+      name: String(employee?.name || employee?.fullName || previous.name || ""),
+      email: String(employee?.email || previous.email || ""),
+      phones,
+      is_chief: Boolean(employee?.isChief || previous.is_chief),
+      avito_company_id: String(employee?.avitoCompanyId || previous.avito_company_id || "")
+    });
+  }
+  const employees = [...employeesById.values()];
   const stateId = "corporate_calltracking";
   const state = await getDoc(sql, "avito_view_state", stateId) || { id: stateId };
   const profiles = await getCollection(sql, "profiles");
