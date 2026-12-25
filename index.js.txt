@@ -2733,6 +2733,7 @@ async function avitoApiDiagnostics(sql, profile) {
   if (!accessToken) throw httpError("Авито не вернул токен доступа.", 502);
 
   const results = [];
+  const diagnosticShapes = {};
   const request = async (key, label, path, method = "GET", body = null, extraHeaders = {}) => {
     try {
       const response = await fetch("https://api.avito.ru" + path, {
@@ -2788,6 +2789,13 @@ async function avitoApiDiagnostics(sql, profile) {
   const rawEmployees = employeeResponse.data?.employees || employeeResponse.data?.result?.employees || employeeResponse.data?.result || employeeResponse.data;
   const employees = Array.isArray(rawEmployees) ? rawEmployees : [];
   const employeeMap = new Map();
+  const employeeSample = employees[0] || null;
+  diagnosticShapes.employees = {
+    response_keys: employeeResponse.data && typeof employeeResponse.data === "object" ? Object.keys(employeeResponse.data).slice(0, 40) : [],
+    count: employees.length,
+    sample_keys: employeeSample && typeof employeeSample === "object" ? Object.keys(employeeSample).slice(0, 60) : [],
+    id_fields: employeeSample ? ["employeeId","employee_id","id"].filter(k => employeeSample[k] !== undefined).map(k => ({ field:k, value:String(employeeSample[k]).slice(0,80) })) : []
+  };
   for (const e of employees) {
     const id = String(e?.employeeId ?? e?.employee_id ?? e?.id ?? "");
     if (id) employeeMap.set(id, String(e?.name || e?.fullName || e?.email || ("Сотрудник " + id)));
@@ -2798,13 +2806,18 @@ async function avitoApiDiagnostics(sql, profile) {
   const stats = userId ? await request("calls_stats", "Статистика звонков по объявлениям и сотрудникам", "/core/v1/accounts/" + encodeURIComponent(userId) + "/calls/stats/", "POST", { dateFrom, dateTo }) : { ok: false, status: 0, data: null };
   if (!userId) results.push({ key: "calls_stats", label: "Статистика звонков по объявлениям и сотрудникам", ok: false, http_status: null, message: "Не удалось определить ID аккаунта." });
   const rawStats = stats.data?.result?.items || stats.data?.items || [], statsItems = Array.isArray(rawStats) ? rawStats : [];
+  const statsSample = statsItems[0] || null;
+  diagnosticShapes.calls_stats = {
+    response_keys: stats.data && typeof stats.data === "object" ? Object.keys(stats.data).slice(0, 40) : [],
+    result_keys: stats.data?.result && typeof stats.data.result === "object" ? Object.keys(stats.data.result).slice(0, 40) : [],
+    item_count: statsItems.length,
+    sample_keys: statsSample && typeof statsSample === "object" ? Object.keys(statsSample).slice(0, 60) : [],
+    id_fields: statsSample ? ["employeeId","employee_id","itemId","item_id"].filter(k => statsSample[k] !== undefined).map(k => ({ field:k, value:String(statsSample[k]).slice(0,80) })) : [],
+    day_sample_keys: Array.isArray(statsSample?.days) && statsSample.days[0] ? Object.keys(statsSample.days[0]).slice(0,40) : []
+  };
   const statsIds = [...new Set(statsItems.map(x => String(x?.employeeId ?? x?.employee_id ?? "")).filter(x => /^\d+$/.test(x) && x !== "0"))];
   const foundIds = statsIds.filter(id => employeeMap.has(id)), unknownIds = statsIds.filter(id => !employeeMap.has(id));
-  if (unknownIds.length) {
-    const latest = await getDoc(sql, "avito_view_state", "corporate_calltracking") || { id: "corporate_calltracking" };
-    const previous = Array.isArray(latest.avito_unknown_employee_ids) ? latest.avito_unknown_employee_ids.map(String) : [];
-    await putDoc(sql, "avito_view_state", "corporate_calltracking", { ...latest, id: "corporate_calltracking", avito_unknown_employee_ids: [...new Set([...previous, ...unknownIds])], avito_unknown_employee_ids_updated_at: new Date().toISOString() });
-  }
+  // Диагностика не сохраняет неизвестные employeeId: только показывает их в результате.
   results.push({ key: "employee_id_crosscheck", label: "Сверка employeeId статистики с корпоративным списком", ok: stats.ok, http_status: stats.status || null,
     message: "Запрос статистики: " + (stats.ok ? "успешен" : "ошибка") + ". Уникальных ID: " + statsIds.length + "; найдено в списке: " + foundIds.length + "; отсутствует: " + unknownIds.length + (unknownIds.length ? ". ID " + unknownIds.join(", ") + " не совпали со списком сотрудников; это проблема сопоставления, а не отказ API." : ". Все ID найдены.") });
 
@@ -2826,14 +2839,26 @@ async function avitoApiDiagnostics(sql, profile) {
       chatSellerIds++;
       if (employeeMap.has(sellerId)) {
         chatSellerMatched++;
-        if (chatExamples.length < 5) chatExamples.push("объявление " + avitoMessengerItemId(chat) + " → " + employeeMap.get(sellerId) + " (ID " + sellerId + ")");
+        if (chatExamples.length < 5) chatExamples.push("объявление " + avitoMessengerItemId(chat) + " → ID " + sellerId);
       } else {
         chatSellerUnknown++;
+        if (chatExamples.length < 5) chatExamples.push("объявление " + avitoMessengerItemId(chat) + " → неизвестный seller ID " + sellerId);
       }
     }
+    const sampleChat = chatRows[0] || null;
+    const sampleContext = sampleChat?.context || null;
+    const sampleContextValue = sampleContext?.value || null;
+    diagnosticShapes.messenger = {
+      response_keys: messengerChats.data && typeof messengerChats.data === "object" ? Object.keys(messengerChats.data).slice(0, 40) : [],
+      chat_count: chatRows.length,
+      chat_keys: sampleChat && typeof sampleChat === "object" ? Object.keys(sampleChat).slice(0, 60) : [],
+      context_keys: sampleContext && typeof sampleContext === "object" ? Object.keys(sampleContext).slice(0, 40) : [],
+      context_value_keys: sampleContextValue && typeof sampleContextValue === "object" ? Object.keys(sampleContextValue).slice(0, 40) : [],
+      seller_id_candidates: chatRows.slice(0, 10).map(chat => ({ item_id: avitoMessengerItemId(chat) || null, seller_user_id: avitoMessengerSellerUserId(chat) || null, matched_employee_id: !!(avitoMessengerSellerUserId(chat) && employeeMap.has(avitoMessengerSellerUserId(chat))) }))
+    };
     results.push({ key: "messenger_seller_identity", label: "Сопоставление владельца объявления в Messenger", ok: messengerChats.ok, http_status: messengerChats.status || null,
       message: messengerChats.ok
-        ? "Чатов в первой странице: " + chatRows.length + "; найден seller user_id: " + chatSellerIds + "; совпал с employeeId корпоративного списка: " + chatSellerMatched + "; не совпал: " + chatSellerUnknown + "; без seller user_id: " + chatWithoutSellerId + (chatExamples.length ? ". Примеры: " + chatExamples.join("; ") : ".")
+        ? "Чатов в первой странице: " + chatRows.length + "; найден seller user_id: " + chatSellerIds + "; совпал с employeeId корпоративного списка: " + chatSellerMatched + "; не совпал: " + chatSellerUnknown + "; без seller user_id: " + chatWithoutSellerId + (chatExamples.length ? ". Примеры ID: " + chatExamples.join("; ") : ".")
         : "Не удалось получить чаты Messenger. " + (messengerChats.data?.message || messengerChats.data?.error?.message || "Проверьте доступ messenger:read и корпоративный аккаунт.") });
   }
 
@@ -2845,8 +2870,16 @@ async function avitoApiDiagnostics(sql, profile) {
     const last = Date.parse(callState.last_calltracking_request_at || ""), wait = Number.isFinite(last) ? Math.max(0, 12500 - (Date.now() - last)) : 0;
     if (wait) await new Promise(resolve => setTimeout(resolve, wait));
     const ct = await request("calltracking_calls_sample", "Примеры звонков CallTracking за 7 дней", "/calltracking/v1/getCalls/", "POST", { dateTimeFrom: callDateFrom, dateTimeTo: now.toISOString(), limit: 100, offset: 0 });
-    await putDoc(sql, "avito_view_state", "corporate_calltracking", { ...callState, id: "corporate_calltracking", last_calltracking_request_at: new Date().toISOString() });
+    // Диагностика не обновляет служебные отметки синхронизации в CRM.
     const rawCalls = ct.data?.calls || ct.data?.result?.calls || (Array.isArray(ct.data) ? ct.data : []), calls = Array.isArray(rawCalls) ? rawCalls : [];
+    const callSample = calls[0] || null;
+    diagnosticShapes.calltracking = {
+      response_keys: ct.data && typeof ct.data === "object" && !Array.isArray(ct.data) ? Object.keys(ct.data).slice(0,40) : [],
+      call_count: calls.length,
+      sample_keys: callSample && typeof callSample === "object" ? Object.keys(callSample).slice(0,60) : [],
+      id_fields: callSample ? ["itemId","item_id","employeeId","employee_id","userId","user_id","sellerId","seller_id","ownerId","owner_id"].filter(k => callSample[k] !== undefined).map(k => ({ field:k, value:String(callSample[k]).slice(0,80) })) : [],
+      seller_phone_present: !!(callSample?.sellerPhone || callSample?.seller_phone)
+    };
     const dayMap = new Map();
     for (const row of statsItems) {
       const itemId = String(row?.itemId ?? row?.item_id ?? ""), employeeId = String(row?.employeeId ?? row?.employee_id ?? "");
@@ -2911,7 +2944,8 @@ async function avitoApiDiagnostics(sql, profile) {
 
   return { ok: true, checked_at: now.toISOString(), account_id: userId || null,
     hierarchy: { is_company: isCompany, linked_company_ids: companyIds, employee_ids_for_current_account: ownEmployeeIds, employee_count: employees.length, stats_employee_ids: statsIds, unknown_employee_ids: unknownIds },
-    results, message: "Диагностика завершена. Проверки только на чтение; объявления, сотрудники, назначения и звонки не изменялись. X-Employee-Of передаётся только при единственной подтверждённой связи текущего аккаунта с компанией." };
+    diagnostic_shapes: diagnosticShapes,
+    results, message: "Диагностика завершена. Данные CRM не изменялись: неизвестные ID не сохранялись, назначения и история звонков не менялись. X-Employee-Of передаётся только при единственной подтверждённой связи текущего аккаунта с компанией." };
 }
 
 
