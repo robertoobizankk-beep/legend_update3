@@ -2547,8 +2547,12 @@ async function avitoEmployeesGet(sql, profile) {
     const firstNameMatches = profileNames.filter(p => p.name.split(" ")[0] === firstName);
     return firstNameMatches.length === 1 ? firstNameMatches[0].id : "";
   };
+  const knownEmployeeIds = new Set(employees.map(employee => String(employee.employee_id)));
+  const remainingUnknownIds = [...new Set((Array.isArray(state.avito_unknown_employee_ids) ? state.avito_unknown_employee_ids : []).map(String))]
+    .filter(id => /^\d+$/.test(id) && id !== "0" && !knownEmployeeIds.has(id));
   await putDoc(sql, "avito_view_state", stateId, {
     ...state, id: stateId, avito_employees: employees,
+    avito_unknown_employee_ids: remainingUnknownIds,
     avito_employees_updated_at: new Date().toISOString()
   });
   return {
@@ -2607,8 +2611,10 @@ async function avitoEmployeeMapSave(sql, profile, input) {
   const profiles = await getCollection(sql, "profiles");
   const profileMap = new Map(profiles.filter(p => p.is_active !== false).map(p => [String(p.id), p]));
   const rows = Array.isArray(input.mappings) ? input.mappings : [];
-  const mapping = {};
-  const usedProfiles = new Set();
+  const mapping = { ...(state.employee_profile_map || {}) };
+  // Пересохраняем штатных сотрудников, но не удаляем отдельно назначенные неизвестные ID.
+  for (const employee of roster) delete mapping[String(employee.employee_id)];
+  const usedProfiles = new Set(Object.values(mapping).map(String).filter(Boolean));
   for (const row of rows) {
     const employeeId = String(row?.employee_id || "");
     const profileId = String(row?.profile_id || "");
