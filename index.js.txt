@@ -2866,7 +2866,51 @@ async function avitoApiDiagnostics(sql, profile) {
   results.push({ key: "employee_id_crosscheck", label: "Сверка employeeId статистики с корпоративным списком", ok: stats.ok, http_status: stats.status || null,
     message: "Запрос статистики: " + (stats.ok ? "успешен" : "ошибка") + ". Уникальных ID: " + statsIds.length + "; найдено в списке: " + foundIds.length + "; отсутствует: " + unknownIds.length + (unknownIds.length ? ". ID " + unknownIds.join(", ") + " не совпали со списком сотрудников; это проблема сопоставления, а не отказ API." : ". Все ID найдены.") });
 
-  results.push({ key: "employee_items", label: "Проверка объявлений по сотрудникам", ok: null, http_status: null, message: "Не запускалась: listItemsByEmployeeIdV1 требует обязательный categoryId. CRM не подставляет случайную категорию; для проверки нужен реальный categoryId объявления." });
+  const categoryFromValue = value => {
+    if (Number.isInteger(value) && value > 0) return value;
+    if (typeof value === "string" && /^\d+$/.test(value) && Number(value) > 0) return Number(value);
+    if (value && typeof value === "object") {
+      const nested = value.id ?? value.categoryId ?? value.category_id;
+      if (Number.isInteger(nested) && nested > 0) return nested;
+      if (typeof nested === "string" && /^\d+$/.test(nested) && Number(nested) > 0) return Number(nested);
+    }
+    return null;
+  };
+  let categoryId = null, categorySource = "";
+  for (const row of statsItems) {
+    categoryId = categoryFromValue(row?.categoryId ?? row?.category_id ?? row?.category);
+    if (categoryId) { categorySource = "статистика звонков"; break; }
+  }
+  let accountItems = { ok: false, status: 0, data: null };
+  if (!categoryId && userId) {
+    accountItems = await request("account_items_for_category", "Поиск реального categoryId в объявлениях аккаунта", "/core/v1/items?per_page=99&page=1&status=active");
+    const resources = accountItems.data?.resources || accountItems.data?.items || accountItems.data?.result?.resources || [];
+    for (const item of (Array.isArray(resources) ? resources : [])) {
+      categoryId = categoryFromValue(item?.categoryId ?? item?.category_id ?? item?.category);
+      if (categoryId) { categorySource = "реальное объявление аккаунта, ID " + String(item?.id || item?.itemId || ""); break; }
+    }
+  }
+  if (!categoryId && accountItems.status) {
+    results.push({ key: "account_items_for_category", label: "Поиск categoryId по реальным объявлениям аккаунта", ok: accountItems.ok, http_status: accountItems.status,
+      message: accountItems.ok ? "API ответил, но в первой странице активных объявлений не найден числовой categoryId." : "Не удалось получить собственные объявления аккаунта; categoryId будет взят только из фактических данных, случайное значение не используется." });
+  }
+  const sampleEmployeeId = employees.map(e => String(e?.employeeId ?? e?.employee_id ?? e?.id ?? "")).find(id => /^\d+$/.test(id) && id !== "0");
+  if (categoryId && sampleEmployeeId) {
+    const employeeItems = await request("employee_items", "Проверка объявлений по сотруднику (первая страница)", "/listItemsByEmployeeIdV1", "POST",
+      { employeeId: Number(sampleEmployeeId), categoryId });
+    const data = employeeItems.data || {};
+    const itemIds = Array.isArray(data.items) ? data.items : [];
+    const hasNext = data.hasNext === true;
+    results.push({ key: "employee_items", label: "Проверка объявлений по сотрудникам", ok: employeeItems.ok, http_status: employeeItems.status || null,
+      message: employeeItems.ok
+        ? "Проверен сотрудник ID " + sampleEmployeeId + " по реальной категории ID " + categoryId + " (" + categorySource + "). Получено объявлений: " + itemIds.length + (hasNext ? "; есть следующая страница." : ".")
+        : "Запрос с реальными параметрами отклонён Avito: " + String(data?.error?.message || data?.message || "HTTP " + employeeItems.status).slice(0, 180) + ". employeeId=" + sampleEmployeeId + ", categoryId=" + categoryId + "." });
+  } else {
+    results.push({ key: "employee_items", label: "Проверка объявлений по сотрудникам", ok: null, http_status: null,
+      message: !sampleEmployeeId
+        ? "Не запускалась: Avito не вернул реальный employeeId из корпоративного списка."
+        : "Не запускалась: CRM проверила статистику и активные объявления аккаунта, но не нашла реальный числовой categoryId. Метод требует employeeId и categoryId; случайная категория не подставлялась." });
+  }
 
   const messengerChats = userId
     ? await request("messenger_chats_sample", "Проверка владельца объявления в переписках Messenger", "/messenger/v2/accounts/" + encodeURIComponent(userId) + "/chats?limit=100&offset=0")
