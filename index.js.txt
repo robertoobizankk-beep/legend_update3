@@ -2172,6 +2172,16 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
   // Дневная статистика Avito содержит itemId + employeeId + date.
   // Именно она позволяет назначать старые звонки по владельцу объявления на дату звонка.
   const dayEmployeeMap = new Map();
+  const itemEmployeeMap = new Map();
+  const avitoDateKey = value => {
+    if (value == null || value === "") return "";
+    const raw = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric > 0) return new Date(numeric < 1000000000000 ? numeric * 1000 : numeric).toISOString().slice(0, 10);
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : "";
+  };
   let statsError = "";
   let accountId = String(state.avito_account_id || "");
   let accountCheckWarning = "";
@@ -2252,8 +2262,12 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
             const itemId = String(row?.itemId ?? row?.item_id ?? "");
             const employeeId = String(row?.employeeId ?? row?.employee_id ?? "");
             if (!itemId || itemId === "0" || !employeeId) continue;
+            if (employeeId !== "0") {
+              if (!itemEmployeeMap.has(itemId)) itemEmployeeMap.set(itemId, new Set());
+              itemEmployeeMap.get(itemId).add(employeeId);
+            }
             for (const day of (Array.isArray(row?.days) ? row.days : [])) {
-              const date = String(day?.date || "").slice(0, 10);
+              const date = avitoDateKey(day?.date);
               if (!date || Number(day?.calls || 0) <= 0) continue;
               const key = date + "|" + itemId;
               if (!dayEmployeeMap.has(key)) dayEmployeeMap.set(key, new Set());
@@ -2309,8 +2323,9 @@ async function avitoCallTrackingRun(sql, profile, input, mode) {
       const talkDuration = Number(item?.talkDuration ?? item?.talk_duration ?? 0);
       const itemId = item?.itemId ?? item?.item_id ?? null;
       const callTime = String(item?.callTime || item?.call_time || item?.created_at || now.toISOString());
-      const dateKey = callTime.slice(0, 10);
-      const employeeIds = itemId == null ? null : dayEmployeeMap.get(dateKey + "|" + String(itemId));
+      const dateKey = avitoDateKey(callTime);
+      const itemKey = itemId == null ? "" : String(itemId);
+      const employeeIds = itemKey ? (dayEmployeeMap.get(dateKey + "|" + itemKey) || itemEmployeeMap.get(itemKey)) : null;
       const statsEmployeeId = employeeIds && employeeIds.size === 1 && !employeeIds.has("0")
         ? [...employeeIds][0] : null;
       // CallTracking returns sellerPhone; Accounts Hierarchy returns each employee's phones.
