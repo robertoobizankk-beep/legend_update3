@@ -462,6 +462,16 @@ th,td{padding:10px 9px}
 <div class="avito-filters"><label>С <input id="avitoHistoryFrom" type="date"></label><label>По <input id="avitoHistoryTo" type="date"></label><button id="avitoHistoryBtn" class="primary" onclick="runAvitoHistoryImport()">Загрузить историю</button></div>
 <div class="muted" id="avitoHistoryProgress">Можно загрузить прошлые звонки за выбранный период. При большом объёме CRM продолжит импорт порциями.</div>
 </section>
+<section class="avito-section" id="avitoPersonalIdentitySection">
+ <div class="avito-section-heading"><div><h2>Мои данные для распределения Avito</h2><p>Заполните личный номер и идентификаторы своего аккаунта. Эти данные помогут CRM точнее определять, кто принял звонок или получил переписку.</p></div></div>
+ <div class="avito-filters">
+  <label>Мой личный номер <input id="avitoMyPhone" type="tel" placeholder="+7 999 123-45-67" autocomplete="tel"></label>
+  <label>Мой Avito employee ID <input id="avitoMyEmployeeId" inputmode="numeric" placeholder="Например, 10092118"></label>
+  <label>Мой Avito account ID <input id="avitoMyAccountId" inputmode="numeric" placeholder="Личный ID аккаунта Avito"></label>
+  <button id="avitoMyIdentitySaveBtn" class="primary" onclick="saveMyAvitoIdentity()">Сохранить мои данные</button>
+ </div>
+ <p class="muted" id="avitoMyIdentityStatus" role="status" aria-live="polite">Данные доступны только в вашем профиле. Общий корпоративный аккаунт сюда добавлять нельзя.</p>
+</section>
 <section class="avito-section" id="avitoEmployeeMappingSection">
 <div class="avito-section-heading"><div><h2>Сотрудники Avito и CRM</h2><p>Закрепите аккаунт сотрудника Avito за профилем CRM. После назначения звонки, которые Avito относит к этому сотруднику, будут автоматически попадать назначенному менеджеру.</p></div><button id="avitoEmployeesLoadBtn" onclick="loadAvitoEmployees()">Загрузить сотрудников Avito</button></div>
 <div id="avitoEmployeeMapping" class="avito-account-list"><p class="muted">Нажмите «Загрузить сотрудников Avito», чтобы получить список.</p></div>
@@ -732,7 +742,7 @@ function subscribe(){
 }
 let testData={tests:[],attempts:[],managers:[]},testView="tests",testDraftQuestions=[];
 function renderAll(){if(!window.__pushLeadHandled){const pushId=new URL(window.location.href).searchParams.get('pushLead');if(pushId&&leads.some(l=>l.id===pushId)){window.__pushLeadHandled=true;history.replaceState(null,'',window.location.pathname);setTimeout(()=>openLead(pushId),250)}}$('aiAnalyticsBox')?.classList.toggle('hidden',!isAdmin());$('aiRejectionBox')?.classList.toggle('hidden',!isAdmin());$('archiveTab')?.classList.toggle('hidden',!isAdmin());$('avitoTab')?.classList.remove('hidden');$('tab-avito')?.classList.toggle('hidden',tab!=='avito');$('avitoAddAccountBtn')?.classList.toggle('hidden',isAdmin());$('createPlanQuick')?.classList.toggle('hidden',profile?.role==='admin');$('ratingTab').classList.toggle('hidden',!isAdmin());$('historyTab').classList.toggle('hidden',!isAdmin());$('constructionTab')?.classList.toggle('hidden',!isAdmin());$('testsTab')?.classList.toggle('hidden',isAgent());$('tab-tests')?.classList.toggle('hidden',tab!=='tests'||isAgent());document.querySelector('[data-tab="activity"]').classList.toggle('hidden',profile?.role!=='boss');$('tab-activity').classList.toggle('hidden',profile?.role!=='boss'||tab!=='activity');if(profile?.role!=='boss'&&tab==='activity')tab='pipeline';if(!isAdmin()){stats=null;$('deptBox').innerHTML='';$('tab-rating').innerHTML='';$('tab-history').innerHTML='';journal=[]}renderTasks();renderLeads();renderAgentRequests();renderActivity();renderReports();renderTeam();const ownerOptions=profiles.filter(p=>isAdmin()||p.id===profile.id||isManager(p)).map(p=>`<option value="${p.id}">${esc(p.full_name||p.email)}</option>`).join('');['pipelineOwner','rejectedOwner'].forEach(id=>{const el=$(id);if(el){const v=el.value;el.innerHTML='<option value="">Все ответственные</option>'+ownerOptions;el.value=v}});renderPipeline();renderConstructionPipeline();renderRejected();$('ownerFilter').innerHTML='<option value="">Все сотрудники</option>'+profiles.filter(p=>isAdmin()||!isAgent()||p.id===profile.id||isManager(p)).map(p=>`<option value="${p.id}">${esc(p.full_name||p.email)}</option>`).join('');$('stageFilter').innerHTML='<option value="">Все этапы</option>'+[...STAGES,...TERMINAL_STAGES].map(x=>`<option>${x}</option>`).join('');$('directionFilter').innerHTML='<option value="">Все направления</option>'+DIRECTIONS.map(x=>`<option>${x}</option>`).join('');document.querySelector('[data-tab="team"]').classList.toggle('hidden',!isAdmin());$('tab-team').classList.toggle('hidden',tab!=='team'||!isAdmin());updateWorkflowTabs();renderAgentLeads();const actBtn=document.querySelector('#tab-activity .toolbar button');if(actBtn)actBtn.classList.toggle('hidden',profile?.role!=='boss');}
-function showTab(t){if(t==='tests'&&isAgent()){t='pipeline'}tab=t;document.querySelectorAll('.nav button[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));['leads','pipeline','construction','rejected','archive','agentRequests','agentLeads','tasks','automation','activity','reports','team','contests','tests','rating','history','avito'].forEach(x=>{const el=$('tab-'+x);if(el)el.classList.toggle('hidden',x==='leads'||x!==t)});if(t==='activity'&&profile?.role!=='boss'){showTab('pipeline');return}if(t==='reports'){renderReports();loadCashAnalytics();if(isAdmin()){ensureAiRejectionPeriod();loadStats()}}if(t==='pipeline')loadCashAnalytics();if(t==='rating')loadStats();if(t==='history')loadJournal();if(t==='agentRequests')renderAgentRequests();if(t==='pipeline')renderPipeline();if(t==='construction'){if(!isAdmin()){showTab('pipeline');return}renderConstructionPipeline()}if(t==='rejected')renderRejected();if(t==='archive')loadArchive();if(t==='automation')runAutomationScan();if(t==='contests')loadContests();if(t==='tests')loadTests();if(t==='avito')loadAvito()}
+function showTab(t){if(t==='tests'&&isAgent()){t='pipeline'}tab=t;document.querySelectorAll('.nav button[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));['leads','pipeline','construction','rejected','archive','agentRequests','agentLeads','tasks','automation','activity','reports','team','contests','tests','rating','history','avito'].forEach(x=>{const el=$('tab-'+x);if(el)el.classList.toggle('hidden',x==='leads'||x!==t)});if(t==='activity'&&profile?.role!=='boss'){showTab('pipeline');return}if(t==='reports'){renderReports();loadCashAnalytics();if(isAdmin()){ensureAiRejectionPeriod();loadStats()}}if(t==='pipeline')loadCashAnalytics();if(t==='rating')loadStats();if(t==='history')loadJournal();if(t==='agentRequests')renderAgentRequests();if(t==='pipeline')renderPipeline();if(t==='construction'){if(!isAdmin()){showTab('pipeline');return}renderConstructionPipeline()}if(t==='rejected')renderRejected();if(t==='archive')loadArchive();if(t==='automation')runAutomationScan();if(t==='contests')loadContests();if(t==='tests')loadTests();if(t==='avito'){renderAvitoIdentityForm();loadAvito()}}
 function agentRequestForLead(l){if(!isAgent())return null;const latest=(l.agent_requests||[]).filter(r=>r.agent_id===profile.id).sort((a,b)=>new Date(b.updated_at||b.created_at)-new Date(a.updated_at||a.created_at))[0];return latest&&latest.status!=='returned'?latest:null}
 function workspaceLeads(){if(isAdmin())return leads;if(isAgent()){const own=leads.filter(l=>l.created_by===profile.id);const assigned=leads.filter(l=>agentRequestForLead(l));return [...new Map([...own,...assigned].map(l=>[l.id,l])).values()]}return leads.filter(l=>l.owner_id===profile.id||(l.created_by===profile.id&&l.direction==='Коммерческое помещение'&&l.owner_id!==profile.id))}
 function originBadge(l){return meetingBadge(l)+commercialOriginBadge(l)+baseOriginBadge(l)}
@@ -1404,6 +1414,28 @@ async function runAvitoApiDiagnostics(){
   avmOpenModal('<div class="avito-section-heading avd-heading"><div><h2>Диагностика Avito</h2><p>Не удалось завершить проверку.</p></div><button onclick="avmCloseModal()">Закрыть</button></div><article class="avd-result fail"><div class="avd-result-head"><span class="avd-state">ОШИБКА</span><strong>Запрос диагностики</strong></div><p>'+esc(e.message||'Не удалось проверить доступы Avito.')+'</p></article>');
   $('modal').classList.add('avd-modal');
  }finally{if(btn){btn.disabled=false;btn.textContent=original||'Проверить остальные API';}}
+}
+function renderAvitoIdentityForm(){
+ const phone=$('avitoMyPhone'),employee=$('avitoMyEmployeeId'),account=$('avitoMyAccountId');
+ if(phone)phone.value=profile?.phone||'';
+ if(employee)employee.value=profile?.avito_employee_id||'';
+ if(account)account.value=profile?.avito_account_id||'';
+}
+async function saveMyAvitoIdentity(){
+ const btn=$('avitoMyIdentitySaveBtn'),status=$('avitoMyIdentityStatus');
+ if(btn){btn.disabled=true;btn.textContent='Сохраняем…'}
+ try{
+  const result=await ydbCall({op:'avito_employee_identity_save',
+   phone:$('avitoMyPhone')?.value||'',
+   employee_id:$('avitoMyEmployeeId')?.value||'',
+   account_id:$('avitoMyAccountId')?.value||''
+  });
+  profile={...profile,...(result.profile||{})};
+  renderAvitoIdentityForm();
+  if(status)status.textContent=(result.message||'Данные сохранены.')+(result.remaining_count?' Осталось обработать звонков: '+result.remaining_count+'.':'');
+  alert(result.message||'Данные сохранены.');
+ }catch(error){if(status)status.textContent='Не удалось сохранить: '+(error.message||error);alert(error.message||'Не удалось сохранить данные.');}
+ finally{if(btn){btn.disabled=false;btn.textContent='Сохранить мои данные'}}
 }
 async function loadAvito(){if(!profile)return {ok:false,error:'Нет активного профиля'};$('avitoAccounts').innerHTML='<p class="muted">Загружаем аккаунты…</p>';try{avitoData=await ydbCall({op:'avito_all'});renderAvito();return {ok:true,calls_count:Array.isArray(avitoData.calls)?avitoData.calls.length:0,assigned_count:(avitoData.calls||[]).filter(call=>!!call.owner_id).length,unassigned_count:(avitoData.calls||[]).filter(call=>!call.owner_id).length}}catch(e){$('avitoAccounts').innerHTML='<p class="muted">Не удалось загрузить Авито-Трек: '+esc(e.message||e)+'</p>';setAvitoLeaderControls(isAdmin());return {ok:false,error:e.message||String(e)}}}
 function setAvitoLeaderControls(leader){
