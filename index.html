@@ -471,6 +471,14 @@ th,td{padding:10px 9px}
  <div id="avitoUnknownIdsList" class="avito-account-list"><p class="muted">Нажмите «Неопределённые ID», чтобы загрузить список.</p></div>
 </div>
 </section>
+
+<section class="avito-section" id="avitoAccountDirectMappingSection">
+ <div class="avito-section-heading"><div><h2>Привязка аккаунтов Avito к CRM</h2><p>Сопоставление seller account ID, которые Avito передаёт в контексте переписок. Настраивается только руководителем или БОССом.</p></div><button id="avitoAccountMapLoadBtn" onclick="loadAvitoAccountMappings()">Загрузить аккаунты</button></div>
+ <div id="avitoAccountMapWarning" class="muted" style="margin:8px 0">Важно: один seller_user_id может быть общим аккаунтом продавца. Не назначайте его сотруднику, пока не подтвердили принадлежность в Avito Pro.</div>
+ <div id="avitoAccountMappingList" class="avito-account-list"><p class="muted">Нажмите «Загрузить аккаунты» для проверки идентификаторов из чатов.</p></div>
+ <div class="avito-account-actions"><button id="avitoAccountMapSaveBtn" class="primary" onclick="saveAvitoAccountMappings()" disabled>Сохранить привязки аккаунтов</button></div>
+ <div id="avitoAccountMapStatus" class="muted" role="status" aria-live="polite"></div>
+</section>
 <section class="avito-section" id="avitoMessengerSection">
 <div class="avito-section-heading"><div><h2>Сообщения Avito</h2><p>Переписки клиентов из корпоративного аккаунта. Доступ распределяется по ответственному за объявление.</p></div><button onclick="loadAvitoMessenger()">↻ Обновить</button></div>
 <div class="avm-summary" id="avitoMessengerSummary"><div class="avm-stat"><span>Требуют ответа</span><strong>—</strong></div><div class="avm-stat"><span>Все переписки</span><strong>—</strong></div><div class="avm-stat"><span>Не распределено</span><strong>—</strong></div></div>
@@ -1224,6 +1232,43 @@ async function moveAvitoEmployeeToUnknown(employeeId){
   alert('ID '+employeeId+' перемещён в раздел «Неопределённые ID».');
  }catch(error){alert(error.message||'Не удалось переместить ID.');}
  finally{document.querySelectorAll('#avitoEmployeeMapping button.avito-move-unknown').forEach(button=>button.disabled=false);}
+}
+
+let avitoSellerAccounts = [];
+let avitoAccountProfiles = [];
+async function loadAvitoAccountMappings(){
+ const btn=$('avitoAccountMapLoadBtn'),host=$('avitoAccountMappingList'),status=$('avitoAccountMapStatus');
+ if(btn){btn.disabled=true;btn.textContent='Загружаем…';}
+ if(host)host.innerHTML='<p class="muted">Получаем аккаунты из доступных переписок Avito…</p>';
+ try{
+  const result=await ydbCall({op:'avito_messenger_account_map_get'});
+  avitoSellerAccounts=result.accounts||[];avitoAccountProfiles=result.profiles||[];
+  renderAvitoAccountMappings();
+  if(status)status.textContent='Проверено чатов: '+Number(result.scanned_chats||0)+'. Найдено идентификаторов аккаунтов: '+avitoSellerAccounts.length+'. Уже привязано: '+Number(result.mapped_count||0)+'.';
+  const warning=$('avitoAccountMapWarning');if(warning)warning.textContent=result.warning||'Проверяйте принадлежность аккаунта перед назначением.';
+  const save=$('avitoAccountMapSaveBtn');if(save)save.disabled=!avitoSellerAccounts.length;
+ }catch(error){if(host)host.innerHTML='<p class="muted">Не удалось загрузить аккаунты: '+esc(error.message||error)+'</p>';}
+ finally{if(btn){btn.disabled=false;btn.textContent='Обновить аккаунты';}}
+}
+function renderAvitoAccountMappings(){
+ const host=$('avitoAccountMappingList');if(!host)return;
+ if(!avitoSellerAccounts.length){host.innerHTML='<p class="muted">В просмотренных чатах не найден seller_user_id.</p>';return;}
+ const options='<option value="">Не привязывать / оставить неопределённым</option>'+avitoAccountProfiles.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(roleLabel(p.role))+'</option>').join('');
+ host.innerHTML=avitoSellerAccounts.map(a=>'<div class="avito-account"><strong>Avito account ID: '+esc(a.seller_user_id)+'</strong><div class="muted">Чатов с этим ID: '+Number(a.chats_count||0)+(a.sample_item_ids?.length?' · Примеры объявлений: '+esc(a.sample_item_ids.join(', ')):'')+'</div><label>Привязать к сотруднику CRM</label><select id="avitoAccountMap_'+esc(a.seller_user_id)+'">'+options+'</select></div>').join('');
+ for(const a of avitoSellerAccounts){const el=$('avitoAccountMap_'+a.seller_user_id);if(el)el.value=a.profile_id||'';}
+}
+async function saveAvitoAccountMappings(){
+ if(!avitoSellerAccounts.length){alert('Сначала загрузите аккаунты Avito.');return;}
+ const mappings=avitoSellerAccounts.map(a=>({seller_user_id:a.seller_user_id,profile_id:$('avitoAccountMap_'+a.seller_user_id)?.value||''}));
+ const btn=$('avitoAccountMapSaveBtn'),status=$('avitoAccountMapStatus');if(btn){btn.disabled=true;btn.textContent='Сохраняем…';}
+ try{
+  const result=await ydbCall({op:'avito_messenger_account_map_save',mappings});
+  for(const a of avitoSellerAccounts)a.profile_id=$('avitoAccountMap_'+a.seller_user_id)?.value||'';
+  if(status)status.textContent=(result.message||'Привязки сохранены.')+' Изменено ID: '+Number(result.changed_count||0)+'.';
+  await loadAvitoMessenger();
+  alert(result.message||'Привязки аккаунтов сохранены.');
+ }catch(error){alert(error.message||'Не удалось сохранить привязки аккаунтов.');}
+ finally{if(btn){btn.disabled=false;btn.textContent='Сохранить привязки аккаунтов';}}
 }
 async function loadAvitoEmployees(){
  const btn=$('avitoEmployeesLoadBtn');if(btn)btn.disabled=true;
