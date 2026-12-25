@@ -2889,6 +2889,25 @@ async function avitoDataAudit(sql, profile) {
   }
   const mappedCalls = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.some(id => !!employeeMap[id]));
   const callsWithEvidence = calls.filter(call => avitoCallEmployeeEvidence(call, state).ids.length > 0);
+  const employeeIdStats = new Map();
+  const effectiveItemOwners = new Map();
+  for (const call of calls) {
+    const evidence = avitoCallEmployeeEvidence(call, state);
+    for (const employeeId of evidence.ids) {
+      if (!employeeIdStats.has(employeeId)) employeeIdStats.set(employeeId, { employee_id: employeeId, calls: 0, mapped: !!employeeMap[employeeId], profile_id: String(employeeMap[employeeId] || ""), assigned: 0, unassigned: 0 });
+      const stat = employeeIdStats.get(employeeId);
+      stat.calls++;
+      if (call.owner_id) stat.assigned++; else stat.unassigned++;
+    }
+    const itemId = String(call.ad_id || "");
+    if (itemId && call.owner_id) {
+      if (!effectiveItemOwners.has(itemId)) effectiveItemOwners.set(itemId, new Set());
+      effectiveItemOwners.get(itemId).add(String(call.owner_id));
+    }
+  }
+  const employeeIdDistribution = [...employeeIdStats.values()].sort((a,b) => b.calls-a.calls).slice(0,30);
+  const effectiveItemsUnique = [...effectiveItemOwners.entries()].filter(([,owners]) => owners.size === 1).length;
+  const effectiveItemsConflicted = [...effectiveItemOwners.entries()].filter(([,owners]) => owners.size > 1).length;
   const historyDocs = viewDocs.filter(doc => String(doc.id || "").startsWith("messenger_history_") && doc.id !== "messenger_history_state");
   const historyMessages = historyDocs.reduce((sum, doc) => sum + (Array.isArray(doc.messages) ? doc.messages.length : 0), 0);
   let messenger = { ok: false, error: "", chats_total: 0, assigned: 0, unassigned: 0, by_source: {}, with_item_id: 0, with_seller_user_id: 0, samples: [] };
@@ -2901,6 +2920,10 @@ async function avitoDataAudit(sql, profile) {
       by_source: (listed.chats || []).reduce((out, chat) => { const key = String(chat.owner_source || "unknown"); out[key] = (out[key] || 0) + 1; return out; }, {}),
       with_item_id: (listed.chats || []).filter(chat => !!chat.item_id).length,
       with_seller_user_id: (listed.chats || []).filter(chat => !!chat.seller_user_id).length,
+      seller_user_id_distribution: Object.entries((listed.chats || []).reduce((out, chat) => {
+        const id = String(chat.seller_user_id || "нет ID");
+        out[id] = (out[id] || 0) + 1; return out;
+      }, {})).sort((a,b) => b[1]-a[1]).slice(0,20).map(([seller_user_id,count]) => ({ seller_user_id, count })),
       samples: (listed.chats || []).slice(0, 5).map(chat => ({ chat_id: chat.id, item_id: chat.item_id, seller_user_id: chat.seller_user_id, owner_id: chat.owner_id, owner_source: chat.owner_source }))
     };
   } catch (error) { messenger.error = String(error?.message || error).slice(0, 240); }
@@ -2918,7 +2941,15 @@ async function avitoDataAudit(sql, profile) {
         avito_phone_employee_id: call.avito_phone_employee_id,
         owner_id: call.owner_id, assignment_source: call.assignment_source, assignment_confidence: call.assignment_confidence })) },
     employees: { official_roster: (state?.avito_employees || []).length, mapped_employees: Object.keys(employeeMap).filter(id => !!employeeMap[id]).length, mapped_employee_ids: Object.keys(employeeMap).filter(id => !!employeeMap[id]), unknown_ids: state?.avito_unknown_employee_ids || [], active_crm_profiles: profiles.filter(p => p.is_active !== false).length },
-    item_ownership: { items_mapped: Object.keys(state?.item_owner_map_v2 || {}).length, last_synced_at: state?.item_owner_map_synced_at || null, last_sync_summary: state?.item_owner_map_sync_summary || null },
+    employee_id_distribution: employeeIdDistribution,
+    item_ownership: {
+      items_mapped: Object.keys(state?.item_owner_map_v2 || {}).length,
+      items_in_legacy_map: Object.keys(state?.item_owner_map || {}).length,
+      effective_items_from_calls: effectiveItemsUnique,
+      conflicted_items_from_calls: effectiveItemsConflicted,
+      last_synced_at: state?.item_owner_map_synced_at || null,
+      last_sync_summary: state?.item_owner_map_sync_summary || null
+    },
     messenger: { ...messenger, stored_chat_histories: historyDocs.length, stored_messages: historyMessages },
     note: "Сверка только читает YDB и список чатов Avito; личные телефоны и тексты сообщений не возвращаются."
   };
