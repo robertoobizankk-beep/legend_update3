@@ -2762,8 +2762,8 @@ async function avitoEmployeeItemsSync(sql, profile) {
     const itemsResponse = await fetch("https://api.avito.ru/core/v1/items?per_page=99&page=" + page + "&status=active", { headers: { ...headers, ...employeeHeaders }, signal: AbortSignal.timeout(20000) });
     const itemsData = await itemsResponse.json().catch(() => ({}));
     if (!itemsResponse.ok) throw httpError("Не удалось получить реальные объявления для определения категорий (HTTP " + itemsResponse.status + ").", 502);
-    const resources = itemsData?.resources || itemsData?.result?.resources || [];
-    const rows = Array.isArray(resources) ? resources : [];
+    const resources = itemsData?.resources || itemsData?.result?.resources || itemsData?.result?.items || itemsData?.items || [];
+    const rows = Array.isArray(resources) ? resources : Array.isArray(resources?.items) ? resources.items : Array.isArray(resources?.resources) ? resources.resources : [];
     for (const item of rows) {
       const value = item?.category?.id ?? item?.categoryId ?? item?.category_id;
       const id = Number(value);
