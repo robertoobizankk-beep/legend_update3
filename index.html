@@ -1121,9 +1121,14 @@ async function runAvitoFullSync(){
 
   step('4/4 · Обновляем переписки и сообщения Avito…');
   try{
-   const messages=await ydbCall({op:'avito_messenger_sync_messages'});
+   let messages={chats_checked:0,new_messages:0,has_more_chats:false},chatBatches=0;
+   do{
+    messages=await ydbCall({op:'avito_messenger_sync_messages'});
+    chatBatches++;
+    if(status)status.textContent='4/4 · Переписки: проверено '+(messages.chats_checked||0)+' в текущей порции, новых сообщений '+(messages.new_messages||0)+'.';
+   }while(messages.has_more_chats&&chatBatches<3);
    await loadAvitoMessenger(true);
-   report.push('Сообщения: проверено чатов '+(messages.chats_checked||0)+', новых сообщений '+(messages.new_messages||0)+(messages.full_history?' (полная история)':' (новые сообщения)')+'.');
+   report.push('Сообщения: проверено чатов '+(messages.chats_checked||0)+' в последней порции, новых сообщений '+(messages.new_messages||0)+(messages.has_more_chats?' · Остались следующие порции, повторите синхронизацию':'')+'.');
   }catch(error){report.push('Сообщения: ошибка — '+(error.message||error));}
 
   const refreshResult=await loadAvito();
