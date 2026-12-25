@@ -1110,7 +1110,7 @@ async function runAvitoFullSync(){
    while(calls?.ok&&calls.has_more&&loops<1000){
     loops++;
     const p=calls.progress||{};
-    step('2/3 · Звонки: импортировано '+(calls.imported_total||0)+' · диапазон '+(p.current_range||'?')+'/'+(p.total_ranges||'?')+'. Продолжаем…');
+    step('3/4 · Звонки: импортировано '+(calls.imported_total||0)+' · диапазон '+(p.current_range||'?')+'/'+(p.total_ranges||'?')+'. Продолжаем…');
     calls=await ydbCall({op:'avito_calltracking_sync'});
    }
    if(calls?.has_more)throw new Error('Импорт звонков ещё не завершён. Повторите синхронизацию для продолжения.');
