@@ -3283,12 +3283,13 @@ function avitoMessengerResolveOwner(chat, state, owners, assignmentDoc) {
   const itemId = avitoMessengerItemId(chat);
   const sellerUserId = avitoMessengerSellerUserId(chat);
   const manualChatOwner = String(assignmentDoc?.chat_owner_map?.[chatId] || "");
-  const employeeMap = state?.employee_profile_map || {};
-  const employeeOwner = sellerUserId ? String(employeeMap[sellerUserId] || "") : "";
+  // Messenger context user_id is an Avito account/user identifier, not guaranteed to be
+  // the hierarchy employeeId. Never compare those namespaces directly.
+  const verifiedSellerOwner = sellerUserId ? String(state?.messenger_seller_profile_map?.[sellerUserId] || "") : "";
   const itemOwner = itemId ? String(owners.get(itemId) || "") : "";
-  const ownerId = manualChatOwner || employeeOwner || itemOwner || "";
+  const ownerId = manualChatOwner || verifiedSellerOwner || itemOwner || "";
   const ownerSource = manualChatOwner ? "manual_chat"
-    : employeeOwner ? "avito_chat_seller_user_id"
+    : verifiedSellerOwner ? "verified_seller_account_map"
     : itemOwner ? "item_owner_map"
     : "unresolved";
   return { chatId, itemId, sellerUserId, ownerId, ownerSource };
@@ -3323,7 +3324,8 @@ async function avitoMessengerOwnerMap(sql, state) {
   const byItem = new Map();
   for (const call of calls) {
     const itemId = String(call.ad_id || "");
-    const ownerId = String(call.owner_id || "");
+    const employeeId = String(call.avito_employee_id || call.avito_stats_employee_id || call.avito_phone_employee_id || "");
+    const ownerId = String(call.owner_id || state?.employee_profile_map?.[employeeId] || "");
     if (!itemId || !ownerId) continue;
     if (!byItem.has(itemId)) byItem.set(itemId, new Set());
     byItem.get(itemId).add(ownerId);
