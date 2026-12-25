@@ -1416,7 +1416,7 @@ async function runAvitoApiDiagnostics(){
 }
 function renderAvitoIdentityForm(){
  const phone=$('avitoMyPhone'),account=$('avitoMyAccountId');
- if(phone)phone.value=profile?.phone||'';
+ if(phone)phone.value=profile?.avito_linked_phone||profile?.phone||'';
  if(account)account.value=profile?.avito_account_id||'';
 }
 async function saveMyAvitoIdentity(){
