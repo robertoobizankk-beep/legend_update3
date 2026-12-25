@@ -3819,7 +3819,7 @@ async function avitoMessengerAccountMapGet(sql, profile) {
   const counts = new Map();
   for (const chat of (listed.chats || [])) {
     const id = String(chat.seller_user_id || "").trim();
-    if (!/^\\d+$/.test(id) || id === "0") continue;
+    if (!/^\d+$/.test(id) || id === "0") continue;
     if (!counts.has(id)) counts.set(id, { seller_user_id: id, chats_count: 0, sample_item_ids: new Set() });
     const row = counts.get(id);
     row.chats_count++;
@@ -3856,7 +3856,7 @@ async function avitoMessengerAccountMapSave(sql, profile, input) {
   for (const row of rows.slice(0, 200)) {
     const sellerId = String(row?.seller_user_id || "").trim();
     const profileId = String(row?.profile_id || "").trim();
-    if (!/^\\d+$/.test(sellerId) || sellerId === "0") throw httpError("Некорректный Avito account ID.", 400);
+    if (!/^\d+$/.test(sellerId) || sellerId === "0") throw httpError("Некорректный Avito account ID.", 400);
     if (profileId && !activeIds.has(profileId)) throw httpError("Выбранный профиль CRM не существует или неактивен.", 400);
     if (profileId) mapping[sellerId] = profileId;
     else delete mapping[sellerId];
